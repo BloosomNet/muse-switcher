@@ -6,7 +6,6 @@ mod muse_scripts;
 mod relay;
 mod updater;
 mod vpn;
-mod vpngate;
 
 use manager::AppManager;
 use serde_json::Value;
