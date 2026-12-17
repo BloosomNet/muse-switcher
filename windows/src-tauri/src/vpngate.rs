@@ -1,10 +1,11 @@
 // Pencari config .ovpn gratis gaya OvpnSpider, sumber daftar publik VPNGate.
 //
-// Aplikasi mengambil daftar server Kanada dan Hong Kong (hanya config
-// TCP), mengunduh file .ovpn pilihan pengguna ke folder Unduhan, dan bisa
-// menyambungkannya sendiri memakai openvpn.exe yang sudah terpasang di PC
-// (Windows akan meminta izin administrator). Sumber Kanada tetap:
-// VPNBook TCP 443 dari endpoint resmi vpnbook.com.
+// Aplikasi mengambil daftar server Kanada, Amerika Serikat, dan Hong Kong
+// (hanya config TCP), mengunduh file .ovpn pilihan pengguna ke folder
+// Unduhan, dan bisa menyambungkannya sendiri memakai openvpn.exe yang
+// sudah terpasang di PC (Windows akan meminta izin administrator).
+// Sumber tetap Kanada dan Amerika: VPNBook TCP 443 dari endpoint resmi
+// vpnbook.com.
 //
 // Daftar VPNGate bersifat parsial dan berganti-ganti. Negara yang dicari
 // bisa saja kosong pada suatu saat; itu keadaan normal, bukan error.
@@ -18,6 +19,7 @@ use std::time::Duration;
 const VPNGATE_CSV_URL: &str = "http://www.vpngate.net/api/iphone/";
 const MAX_SERVERS: usize = 50;
 const VPNBOOK_CA_HOSTS: [&str; 2] = ["ca149.vpnbook.com", "ca196.vpnbook.com"];
+const VPNBOOK_US_HOSTS: [&str; 2] = ["us16.vpnbook.com", "us178.vpnbook.com"];
 const VPNBOOK_PAGE: &str = "https://www.vpnbook.com/freevpn/openvpn";
 pub const OPENVPN_DOWNLOAD_URL: &str = "https://openvpn.net/client/";
 
@@ -42,12 +44,24 @@ struct ParsedRow {
   config_base64: String,
 }
 
-/// Normalisasi pilihan negara dari renderer. Hanya Kanada dan Hong Kong.
+/// Normalisasi pilihan negara dari renderer.
 pub fn normalize_country(raw: &str) -> Result<(&'static str, &'static str), String> {
   match raw.trim().to_ascii_lowercase().as_str() {
     "ca" | "canada" | "kanada" => Ok(("CA", "Kanada")),
+    "us" | "usa" | "amerika" | "amerika serikat" | "united states" => {
+      Ok(("US", "Amerika Serikat"))
+    }
     "hk" | "hong kong" | "hongkong" => Ok(("HK", "Hong Kong")),
-    _ => Err("Negara hanya boleh Kanada atau Hong Kong".into()),
+    _ => Err("Negara hanya boleh Kanada, Amerika Serikat, atau Hong Kong".into()),
+  }
+}
+
+/// Hostname VPNBook resmi per negara. Hong Kong tidak punya server VPNBook.
+fn vpnbook_hosts(code: &str) -> Option<&'static [&'static str; 2]> {
+  match code {
+    "CA" => Some(&VPNBOOK_CA_HOSTS),
+    "US" => Some(&VPNBOOK_US_HOSTS),
+    _ => None,
   }
 }
 
@@ -254,16 +268,18 @@ pub async fn download_config(country_raw: &str, ip_raw: &str) -> Result<serde_js
   }))
 }
 
-/// Ambil config VPNBook Kanada TCP 443 dari endpoint resmi vpnbook.com.
-/// Dicoba server Kanada pertama, lalu kedua bila yang pertama gagal.
-async fn fetch_vpnbook_canada() -> Result<(String, Vec<u8>), String> {
+/// Ambil config VPNBook TCP 443 satu negara dari endpoint resmi
+/// vpnbook.com. Dicoba server pertama, lalu kedua bila yang pertama gagal.
+async fn fetch_vpnbook(code: &str, label: &str) -> Result<(String, Vec<u8>), String> {
+  let hosts = vpnbook_hosts(code)
+    .ok_or_else(|| format!("VPNBook tidak punya server {label}."))?;
   let client = reqwest::Client::builder()
     .timeout(Duration::from_secs(25))
     .user_agent("MuseSwitcher/1.7")
     .build()
     .map_err(|e| format!("Gagal menyiapkan koneksi ke VPNBook: {e}"))?;
   let mut last_err = String::new();
-  for host in VPNBOOK_CA_HOSTS {
+  for host in hosts {
     let url = format!(
       "https://www.vpnbook.com/api/openvpn?hostname={host}&protocol=tcp443"
     );
@@ -292,13 +308,15 @@ async fn fetch_vpnbook_canada() -> Result<(String, Vec<u8>), String> {
   ))
 }
 
-/// Unduh config VPNBook Kanada TCP 443 ke folder Unduhan.
-pub async fn download_vpnbook_canada() -> Result<serde_json::Value, String> {
-  let (host, config) = fetch_vpnbook_canada().await?;
+/// Unduh config VPNBook TCP 443 satu negara ke folder Unduhan.
+pub async fn download_vpnbook(country_raw: &str) -> Result<serde_json::Value, String> {
+  let (code, label) = normalize_country(country_raw)?;
+  let (host, config) = fetch_vpnbook(code, label).await?;
+  let file_label = if code == "US" { "amerika" } else { "kanada" };
   let dir = dirs::download_dir().unwrap_or_else(std::env::temp_dir);
   std::fs::create_dir_all(&dir)
     .map_err(|e| format!("Tidak bisa membuat folder Unduhan: {e}"))?;
-  let dest = unique_dest(&dir, "vpnbook-kanada-tcp443.ovpn");
+  let dest = unique_dest(&dir, &format!("vpnbook-{file_label}-tcp443.ovpn"));
   std::fs::write(&dest, &config)
     .map_err(|e| format!("Tidak bisa menyimpan file config: {e}"))?;
   Ok(serde_json::json!({
@@ -306,9 +324,9 @@ pub async fn download_vpnbook_canada() -> Result<serde_json::Value, String> {
     "filename": dest.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
     "hostname": host,
     "ip": host,
-    "countryLabel": "Kanada",
+    "countryLabel": label,
     "username": "vpnbook",
-    "message": "Config VPNBook Kanada TCP 443 tersimpan. Username vpnbook, password terkini lihat di vpnbook.com (berganti tiap 1 sampai 2 minggu). Sambungkan dari tombol Sambungkan di aplikasi ini.",
+    "message": format!("Config VPNBook {label} TCP 443 tersimpan. Username vpnbook, password terkini lihat di vpnbook.com (berganti tiap 1 sampai 2 minggu). Sambungkan dari tombol Sambungkan di aplikasi ini."),
   }))
 }
 
@@ -424,8 +442,13 @@ pub async fn connect_vpn(
   }
   // Ambil config segar sesuai sumber, selalu TCP.
   let (label, config): (String, Vec<u8>) = if source == "vpnbook" {
-    let (host, bytes) = fetch_vpnbook_canada().await?;
-    (format!("VPNBook Kanada TCP 443 ({host})"), bytes)
+    let (code, country_label) = normalize_country(if country_raw.trim().is_empty() {
+      "CA"
+    } else {
+      country_raw
+    })?;
+    let (host, bytes) = fetch_vpnbook(code, country_label).await?;
+    (format!("VPNBook {country_label} TCP 443 ({host})"), bytes)
   } else {
     let (code, country_label) = normalize_country(country_raw)?;
     let csv = fetch_csv().await?;
@@ -572,6 +595,9 @@ mod tests {
   fn country_validation() {
     assert_eq!(normalize_country("Kanada").unwrap().0, "CA");
     assert_eq!(normalize_country("hongkong").unwrap().0, "HK");
+    assert_eq!(normalize_country("Amerika").unwrap().0, "US");
+    assert!(vpnbook_hosts("US").is_some());
+    assert!(vpnbook_hosts("HK").is_none());
     assert!(normalize_country("Japan").is_err());
   }
 }
