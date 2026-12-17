@@ -22,6 +22,7 @@ use crate::models::{
 };
 use crate::muse_scripts;
 use crate::vpn;
+use crate::vpngate;
 use crate::updater::{download_and_launch_windows_installer, fetch_latest_github_release};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1609,6 +1610,25 @@ impl AppManager {
           st.notice = Some(state.message.clone());
         }
         Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap())
+      }
+
+      "listVpnGateServers" => {
+        let country = arg0
+          .get("country")
+          .and_then(|v| v.as_str())
+          .or_else(|| arg0.as_str())
+          .unwrap_or("CA");
+        vpngate::list_servers(country).await
+      }
+
+      "downloadVpnConfig" => {
+        let country = arg0.get("country").and_then(|v| v.as_str()).unwrap_or("CA");
+        let ip = arg0
+          .get("ip")
+          .and_then(|v| v.as_str())
+          .or_else(|| arg0.get("hostname").and_then(|v| v.as_str()))
+          .unwrap_or("");
+        vpngate::download_config(country, ip).await
       }
 
       "testProxy" => {
