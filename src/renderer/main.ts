@@ -17,7 +17,7 @@ import type {
   SharedCapabilityItem,
   SkillScope,
 } from "../shared/types";
-import type { MuseDesktopApi, VpnGateServer } from "./bridge";
+import type { MuseDesktopApi, VpnConnStatus, VpnGateServer } from "./bridge";
 import { createNativeMuseApi } from "./bridge";
 import {
   buildAuditCapabilitiesPrompt,
@@ -331,6 +331,9 @@ type ModalState =
       servers: VpnGateServer[];
       message: string;
       downloadingIp: string;
+      vpnbookPassword: string;
+      connectingKey: string;
+      conn: VpnConnStatus | null;
     }
   | {
       kind: "tasks";
@@ -2316,21 +2319,46 @@ function renderModal(): string {
       if (hours >= 1) return `uptime ${hours} jam`;
       return `uptime ${Math.max(1, Math.floor(ms / 60000))} menit`;
     };
+    const connHtml = vm.conn
+      ? `<div class="hint-text" style="padding:10px 12px;background:var(--panel-subtle);border-radius:12px;line-height:1.6">
+          <strong>${vm.conn.state === "connected" ? "VPN tersambung" : "VPN terputus"}</strong>${vm.conn.label ? ` · ${esc(vm.conn.label)}` : ""}
+          ${vm.conn.message ? `<br />${esc(vm.conn.message)}` : ""}
+          ${vm.conn.state === "connected" ? `<br /><button class="btn xs" id="btn-vpn-disconnect" ${vm.connectingKey ? "disabled" : ""}>Putus VPN</button>` : ""}
+          ${!vm.conn.openvpnFound ? `<br />OpenVPN belum terpasang di PC ini. <button class="btn xs" id="btn-openvpn-download">Unduh OpenVPN resmi</button>` : ""}
+        </div>`
+      : "";
+    const vpnbookHtml =
+      vm.country === "CA"
+        ? `<div class="dl-modal-item">
+            <div class="dl-modal-item-top">
+              <div class="dl-modal-item-info">
+                <div class="dl-modal-item-name">VPNBook Kanada · TCP 443</div>
+                <div class="dl-modal-item-meta">Gratis dan selalu ada, tidak ikut daftar VPNGate yang berganti-ganti. Username <strong>vpnbook</strong>, password terkini lihat di vpnbook.com, berganti tiap 1 sampai 2 minggu.</div>
+                <input class="input" id="vpnbook-password" type="password" placeholder="Password VPNBook terkini" value="${esc(vm.vpnbookPassword)}" style="margin-top:8px" />
+              </div>
+              <div class="dl-modal-item-ops">
+                <button class="btn xs" id="btn-vpnbook-download" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.downloadingIp === "vpnbook" ? "Mengunduh…" : "Unduh .ovpn"}</button>
+                <button class="btn xs primary" id="btn-vpnbook-connect" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.connectingKey === "vpnbook" ? "Menyambungkan…" : "Sambungkan"}</button>
+              </div>
+            </div>
+          </div>`
+        : "";
     const rowsHtml = vm.loading
-      ? `<div class="hint-text" style="padding:20px 0;text-align:center">Mengambil daftar server ${label} dari VPNGate…</div>`
+      ? `<div class="hint-text" style="padding:20px 0;text-align:center">Mengambil daftar server TCP ${label} dari VPNGate…</div>`
       : vm.servers.length === 0
-        ? `<div class="hint-text" style="padding:20px 12px;text-align:center;background:var(--panel-subtle);border-radius:12px">Saat ini tidak ada server ${label} di daftar VPNGate. Daftarnya parsial dan berganti-ganti, jadi ini normal. Coba muat ulang beberapa saat lagi, atau lihat negara satunya.</div>`
+        ? `<div class="hint-text" style="padding:20px 12px;text-align:center;background:var(--panel-subtle);border-radius:12px">Saat ini tidak ada server TCP ${label} di daftar VPNGate. Daftarnya parsial dan berganti-ganti, jadi ini normal. Coba muat ulang beberapa saat lagi${vm.country === "CA" ? ", atau pakai VPNBook Kanada di atas yang selalu ada" : ", atau lihat negara satunya"}.</div>`
         : vm.servers
             .map(
               (srv) => `
                 <div class="dl-modal-item">
                   <div class="dl-modal-item-top">
                     <div class="dl-modal-item-info">
-                      <div class="dl-modal-item-name">${label} · ${esc(srv.ip)}</div>
+                      <div class="dl-modal-item-name">${label} · ${esc(srv.ip)} · TCP ${esc(srv.port ?? 443)}</div>
                       <div class="dl-modal-item-meta">${esc(srv.hostname)} · ping ${srv.pingMs === null ? "?" : srv.pingMs} ms · speed ${esc(srv.speedMbps)} Mbps · score ${esc(srv.score)} · ${fmtUptime(srv.uptimeMs)}${srv.sessions !== null ? ` · ${esc(srv.sessions)} sesi` : ""}</div>
                     </div>
                     <div class="dl-modal-item-ops">
-                      <button class="btn xs primary" data-vpngate-download="${esc(srv.ip)}" ${vm.downloadingIp ? "disabled" : ""}>${vm.downloadingIp === srv.ip ? "Mengunduh…" : "Unduh .ovpn"}</button>
+                      <button class="btn xs" data-vpngate-download="${esc(srv.ip)}" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.downloadingIp === srv.ip ? "Mengunduh…" : "Unduh .ovpn"}</button>
+                      <button class="btn xs primary" data-vpngate-connect="${esc(srv.ip)}" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.connectingKey === srv.ip ? "Menyambungkan…" : "Sambungkan"}</button>
                     </div>
                   </div>
                 </div>`
@@ -2350,9 +2378,11 @@ function renderModal(): string {
               <button class="btn sm" id="btn-vpngate-reload" ${vm.loading ? "disabled" : ""}>${ICO.refresh} Muat Ulang</button>
             </div>
             ${vm.message ? `<div class="hint-text">${esc(vm.message)}</div>` : ""}
-            <div class="dl-modal-list" style="max-height:46vh;overflow:auto">${rowsHtml}</div>
+            ${connHtml}
+            ${vpnbookHtml}
+            <div class="dl-modal-list" style="max-height:40vh;overflow:auto">${rowsHtml}</div>
             <div class="hint-text" style="line-height:1.6">
-              Cara pakai: unduh file .ovpn server pilihanmu, lalu buka file itu dengan aplikasi OpenVPN Connect dan tekan Connect. Username dan password-nya <strong>vpn</strong> dan <strong>vpn</strong>. Sesudah tersambung, seluruh koneksi PC lewat VPN itu, jadi aplikasi ini ikut lewat negara tersebut.
+              Cara pakai: tekan Sambungkan pada server pilihanmu, aplikasi ini menyambungkannya sendiri memakai OpenVPN yang terpasang di PC. Windows akan meminta izin administrator, setujui saja. Server VPNGate username dan password-nya <strong>vpn</strong> dan <strong>vpn</strong>. Semua server di sini TCP. Sesudah tersambung, seluruh koneksi PC lewat VPN itu, jadi aplikasi ini ikut lewat negara tersebut. Tombol Unduh .ovpn tetap ada bila kamu mau menyambungkannya manual.
               <br />Ini server gratis sukarelawan, lalu lintasmu lewat mesin orang lain. Pakai untuk ganti negara saja, jangan untuk perbankan atau akun yang sangat penting.
             </div>
           </div>
@@ -3286,12 +3316,12 @@ function bindEvents(): void {
   });
 
   const loadVpnGate = async (country: "CA" | "HK") => {
-    modal = { kind: "vpn_gate", country, loading: true, servers: [], message: "", downloadingIp: "" };
+    modal = { kind: "vpn_gate", country, loading: true, servers: [], message: "", downloadingIp: "", vpnbookPassword: modal?.kind === "vpn_gate" ? modal.vpnbookPassword : "", connectingKey: "", conn: modal?.kind === "vpn_gate" ? modal.conn : null };
     render();
     try {
       const res = await api.listVpnGateServers(country);
       if (modal?.kind === "vpn_gate" && modal.country === country) {
-        modal = { kind: "vpn_gate", country, loading: false, servers: res.servers, message: res.message, downloadingIp: "" };
+        modal = { ...modal, loading: false, servers: res.servers, message: res.message, downloadingIp: "" };
         render();
       }
     } catch (err) {
@@ -3303,6 +3333,9 @@ function bindEvents(): void {
           servers: [],
           message: err instanceof Error ? err.message : String(err),
           downloadingIp: "",
+          vpnbookPassword: modal.vpnbookPassword,
+          connectingKey: "",
+          conn: modal.conn,
         };
         render();
       }
@@ -3310,7 +3343,8 @@ function bindEvents(): void {
   };
   document.getElementById("btn-open-vpn-gate")?.addEventListener("click", () => {
     void (async () => {
-      await openModal({ kind: "vpn_gate", country: "CA", loading: true, servers: [], message: "", downloadingIp: "" });
+      await openModal({ kind: "vpn_gate", country: "CA", loading: true, servers: [], message: "", downloadingIp: "", vpnbookPassword: "", connectingKey: "", conn: null });
+      void api.vpnStatus().then((conn) => { if (modal?.kind === "vpn_gate") { modal = { ...modal, conn }; render(); } }).catch(() => {});
       await loadVpnGate("CA");
     })();
   });
@@ -3329,7 +3363,7 @@ function bindEvents(): void {
       void (async () => {
         try {
           const res = await api.downloadVpnConfig(country, ip);
-          showToast(`Config tersimpan di ${res.path}. Buka dengan OpenVPN Connect, username dan password vpn / vpn.`);
+          showToast(`Config TCP tersimpan di ${res.path}. Username dan password vpn / vpn.`);
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err), true);
         } finally {
@@ -3339,6 +3373,73 @@ function bindEvents(): void {
           }
         }
       })();
+    };
+  });
+
+  document.getElementById("vpnbook-password")?.addEventListener("input", (e) => {
+    if (modal?.kind === "vpn_gate") modal = { ...modal, vpnbookPassword: (e.target as HTMLInputElement).value };
+  });
+  document.getElementById("btn-openvpn-download")?.addEventListener("click", () => {
+    void api.openExternalUrl("https://openvpn.net/client/");
+  });
+  document.getElementById("btn-vpn-disconnect")?.addEventListener("click", () => {
+    if (modal?.kind !== "vpn_gate") return;
+    modal = { ...modal, connectingKey: "disconnect" };
+    render();
+    void (async () => {
+      try {
+        const conn = await api.disconnectVpn();
+        if (modal?.kind === "vpn_gate") modal = { ...modal, conn, connectingKey: "" };
+        showToast(conn.message || "VPN diputus.");
+      } catch (err) {
+        if (modal?.kind === "vpn_gate") modal = { ...modal, connectingKey: "" };
+        showToast(err instanceof Error ? err.message : String(err), true);
+      }
+      render();
+    })();
+  });
+  document.getElementById("btn-vpnbook-download")?.addEventListener("click", () => {
+    if (modal?.kind !== "vpn_gate") return;
+    modal = { ...modal, downloadingIp: "vpnbook" };
+    render();
+    void (async () => {
+      try {
+        const res = await api.downloadVpnBookCanada();
+        showToast(res.message);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), true);
+      } finally {
+        if (modal?.kind === "vpn_gate") { modal = { ...modal, downloadingIp: "" }; render(); }
+      }
+    })();
+  });
+  const connectVpnUi = (key: string, payload: Parameters<MuseDesktopApi["connectVpn"]>[0]) => {
+    if (modal?.kind !== "vpn_gate") return;
+    modal = { ...modal, connectingKey: key };
+    render();
+    void (async () => {
+      try {
+        const conn = await api.connectVpn(payload);
+        if (modal?.kind === "vpn_gate") modal = { ...modal, conn, connectingKey: "" };
+        showToast(conn.message || "Status VPN diperbarui.", conn.errorCode === "openvpn_not_found");
+      } catch (err) {
+        if (modal?.kind === "vpn_gate") modal = { ...modal, connectingKey: "" };
+        showToast(err instanceof Error ? err.message : String(err), true);
+      }
+      render();
+    })();
+  };
+  document.getElementById("btn-vpnbook-connect")?.addEventListener("click", () => {
+    if (modal?.kind !== "vpn_gate") return;
+    const password = modal.vpnbookPassword.trim();
+    if (!password) { showToast("Isi dulu password VPNBook terkini dari vpnbook.com.", true); return; }
+    connectVpnUi("vpnbook", { source: "vpnbook", username: "vpnbook", password });
+  });
+  document.querySelectorAll<HTMLElement>("[data-vpngate-connect]").forEach((el) => {
+    el.onclick = () => {
+      const ip = el.dataset.vpngateConnect || "";
+      if (!ip || modal?.kind !== "vpn_gate") return;
+      connectVpnUi(ip, { source: "vpngate", country: modal.country, ip, username: "vpn", password: "vpn" });
     };
   });
 
