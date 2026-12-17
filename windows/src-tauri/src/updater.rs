@@ -140,7 +140,7 @@ pub async fn fetch_latest_github_release(current_version: &str) -> UpdateState {
     Ok(c) => c,
     Err(e) => {
       st.status = "error".into();
-      st.message = Some(format!("检查更新失败：{e}"));
+      st.message = Some(format!("Periksa pembaruan gagal: {e}"));
       return st;
     }
   };
@@ -154,18 +154,18 @@ pub async fn fetch_latest_github_release(current_version: &str) -> UpdateState {
     Ok(r) => r,
     Err(e) => {
       st.status = "error".into();
-      st.message = Some(format!("无法连接 GitHub Releases：{e}"));
+      st.message = Some(format!("Tidak dapat terhubung ke GitHub Releases: {e}"));
       return st;
     }
   };
   if !resp.status().is_success() {
     st.status = "error".into();
-    st.message = Some(format!("检查更新返回 HTTP {}", resp.status().as_u16()));
+    st.message = Some(format!("Periksa pembaruan membalas HTTP {}", resp.status().as_u16()));
     return st;
   }
   let Ok(val) = resp.json::<Value>().await else {
     st.status = "error".into();
-    st.message = Some("解析版本信息失败".into());
+    st.message = Some("Parsing info versi gagal".into());
     return st;
   };
   let tag = val.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
@@ -238,9 +238,9 @@ pub async fn fetch_latest_github_release(current_version: &str) -> UpdateState {
     "up_to_date".into()
   };
   st.message = Some(if has_update {
-    format!("发现新版本 v{latest}")
+    format!("Versi baru ditemukan v{latest}")
   } else {
-    format!("当前已是最新版本 v{current_version}")
+    format!("Sudah versi terbaru v{current_version}")
   });
   st
 }
@@ -261,13 +261,13 @@ where
     .filter(|u| is_own_release_download(u))
     .ok_or("File checksum .sha256 tidak ada di rilis, update dibatalkan demi keamanan")?;
   let out_path = std::env::temp_dir().join(format!("Muse-Switcher-Update-{}.exe", now_ms()));
-  let mut last_err = String::from("下载更新包失败");
+  let mut last_err = String::from("Unduh paket pembaruan gagal");
   let mut downloaded_ok = false;
 
   let sys_proxy = detect_system_proxy();
   for attempt in 1..=3 {
     if attempt > 1 {
-      on_progress(0.05, format!("网络波动，正在第 {attempt} 次重试下载…"));
+      on_progress(0.05, format!("Jaringan tidak stabil, mencoba unduh lagi ke-{attempt}…"));
       tokio::time::sleep(Duration::from_millis(900)).await;
     }
     let _ = std::fs::remove_file(&out_path);
@@ -285,12 +285,12 @@ where
     let resp = match client.get(download_url).send().await {
       Ok(r) => r,
       Err(e) => {
-        last_err = format!("下载更新包失败：{e}");
+        last_err = format!("Unduh paket pembaruan gagal: {e}");
         continue;
       }
     };
     if !resp.status().is_success() {
-      last_err = format!("下载返回 HTTP {}", resp.status().as_u16());
+      last_err = format!("Unduhan membalas HTTP {}", resp.status().as_u16());
       continue;
     }
     let total = resp
@@ -300,7 +300,7 @@ where
       .unwrap_or(0);
     let mut file = match File::create(&out_path) {
       Ok(f) => f,
-      Err(e) => return Err(format!("创建临时安装文件失败：{e}")),
+      Err(e) => return Err(format!("Membuat file instalasi sementara gagal: {e}")),
     };
     let mut downloaded: i64 = 0;
     let mut stream = resp.bytes_stream();
@@ -320,14 +320,14 @@ where
           };
           let mb = (downloaded as f64) / (1024.0 * 1024.0);
           let label = if via_proxy {
-            format!("正在通过系统代理下载 Windows 安装包（{mb:.1} MB）…")
+            format!("Mengunduh installer Windows lewat proxy sistem ({mb:.1} MB)…")
           } else {
-            format!("正在下载 Windows 安装包（{mb:.1} MB）…")
+            format!("Mengunduh installer Windows ({mb:.1} MB)…")
           };
           on_progress(prog, label);
         }
         Err(e) => {
-          stream_err = Some(format!("下载中断：{e}"));
+          stream_err = Some(format!("Unduhan terputus: {e}"));
           break;
         }
       }
@@ -341,7 +341,7 @@ where
       downloaded_ok = true;
       break;
     }
-    last_err = format!("下载文件不完整（仅 {downloaded} 字节）");
+    last_err = format!("File unduhan tidak lengkap (hanya {downloaded} byte)");
   }
 
   if !downloaded_ok {
@@ -383,9 +383,9 @@ where
     let _ = std::fs::remove_file(&out_path);
     return Err(e);
   }
-  on_progress(1.0, "正在启动安装程序…".into());
+  on_progress(1.0, "Memulai installer…".into());
   Command::new(&out_path)
     .spawn()
-    .map_err(|e| format!("无法启动安装程序：{e}"))?;
+    .map_err(|e| format!("Tidak dapat memulai installer: {e}"))?;
   Ok(())
 }

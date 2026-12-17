@@ -14,24 +14,25 @@ export function isQuotaValueDepleted(val: string | null | undefined): boolean {
   const s = (val || "").trim().toLowerCase();
   if (!s) return false;
   return (
+    s.includes("habis") ||
     s.includes("已用尽") ||
     s.includes("耗尽") ||
     s.includes("depleted") ||
     s.includes("out of") ||
     s === "0%" ||
-    s === "已使用 100%"
+    (s === "terpakai 100%" || s === "已使用 100%")
   );
 }
 
 export function isQuotaValueLow(val: string | null | undefined): boolean {
   const s = (val || "").trim().toLowerCase();
   if (!s) return false;
-  return s.includes("偏低") || s.includes("low");
+  return s.includes("rendah") || s.includes("偏低") || s.includes("low");
 }
 
 export function isQuotaValueUnlimited(val: string | null | undefined): boolean {
   const s = (val || "").trim().toLowerCase();
-  return s.includes("无限") || s.includes("unlimited");
+  return s.includes("tanpa batas") || s.includes("无限") || s.includes("unlimited");
 }
 
 export function evaluateAccountQuota(acc: Pick<MuseAccountRecord, "quotaDetail" | "quotaText" | "quotaPercent">): AccountQuotaEval {
@@ -113,22 +114,22 @@ export function formatRemainingExpiry(
   nowMs = Date.now()
 ): { text: string; tone: "ok" | "warn" | "danger" | "muted" } {
   if (sessionOnly) {
-    return { text: "会话 Cookie", tone: "muted" };
+    return { text: "Cookie sesi", tone: "muted" };
   }
   if (!expiresAtMs) {
-    return { text: "有效期未知", tone: "muted" };
+    return { text: "Masa berlaku tidak diketahui", tone: "muted" };
   }
   const diffMs = expiresAtMs - nowMs;
   if (diffMs <= 0) {
-    return { text: "Cookie 已过期", tone: "danger" };
+    return { text: "Cookie kedaluwarsa", tone: "danger" };
   }
   const hours = Math.floor(diffMs / 3600_000);
   if (hours < 24) {
-    return { text: `约 ${Math.max(1, hours)} 小时后过期`, tone: "warn" };
+    return { text: `Kedaluwarsa ±${Math.max(1, hours)} jam lagi`, tone: "warn" };
   }
   const days = Math.floor(hours / 24);
   if (days <= 3) {
-    return { text: `剩余 ${days} 天`, tone: "warn" };
+    return { text: `Sisa ${days} hari`, tone: "warn" };
   }
-  return { text: `剩余 ${days} 天`, tone: "ok" };
+  return { text: `Sisa ${days} hari`, tone: "ok" };
 }

@@ -179,20 +179,20 @@ pub const RUNTIME_INIT_JS: &str = r####"  (() => {
         if (!('state' in u) && !('percentUsed' in u) && !('percent_used' in u) && !('quotaStatus' in u) && !('quota_status' in u)) return null;
         const subType = s.subscriptionType || s.subscription_type || '';
         const tierName = (s.tier && typeof s.tier.name === 'string' && s.tier.name.trim()) || '';
-        const planLabel = (typeof s.usageRowLabel === 'string' && s.usageRowLabel.trim()) || (typeof s.usage_row_label === 'string' && s.usage_row_label.trim()) || tierName || (subType === 'PAID' ? '订阅版' : subType === 'FREE' ? '免费版' : '基础额度');
+        const planLabel = (typeof s.usageRowLabel === 'string' && s.usageRowLabel.trim()) || (typeof s.usage_row_label === 'string' && s.usage_row_label.trim()) || tierName || (subType === 'PAID' ? 'Versi langganan' : subType === 'FREE' ? 'Versi gratis' : 'Kuota dasar');
         const rawPct = typeof u.percentUsed === 'number' ? u.percentUsed : u.percent_used;
         const qStatus = u.quotaStatus || u.quota_status || '';
         let planUsedPercent = null;
         if (u.state !== 'UNLIMITED' && typeof rawPct === 'number' && Number.isFinite(rawPct)) planUsedPercent = Math.max(0, Math.min(100, Math.round(rawPct)));
         else if (qStatus === 'DEPLETED') planUsedPercent = 100;
         const rawVal = (typeof s.usageRowValueLabel === 'string' && s.usageRowValueLabel.trim()) || (typeof s.usage_row_value_label === 'string' && s.usage_row_value_label.trim()) || '';
-        const planValue = rawVal || (u.state === 'UNLIMITED' ? '无限额度' : planUsedPercent !== null ? ('已使用 ' + planUsedPercent + '%') : qStatus === 'DEPLETED' ? '已用尽' : qStatus === 'LOW' ? '额度偏低' : '额度充足');
+        const planValue = rawVal || (u.state === 'UNLIMITED' ? 'Kuota tak terbatas' : planUsedPercent !== null ? ('Terpakai ' + planUsedPercent + '%') : qStatus === 'DEPLETED' ? 'Habis' : qStatus === 'LOW' ? 'Kuota rendah' : 'Kuota cukup');
         let planSubtext = (typeof s.statusSubtitle === 'string' && s.statusSubtitle.trim()) || (typeof s.usageRowFooter === 'string' && s.usageRowFooter.trim()) || null;
         if (!planSubtext) {
           const rawReset = u.resetsAt ?? u.resets_at;
           if (typeof rawReset === 'number' && rawReset > 1000000000) {
             const d = new Date(rawReset > 100000000000 ? rawReset : rawReset * 1000);
-            if (!Number.isNaN(d.getTime())) planSubtext = '将在 ' + (d.getMonth() + 1) + '月' + d.getDate() + '日重置';
+            if (!Number.isNaN(d.getTime())) planSubtext = 'Reset pada ' + d.getDate() + '/' + (d.getMonth() + 1);
           }
         }
         const topupVal = (typeof s.topupRowValueLabel === 'string' && s.topupRowValueLabel.trim()) || '';
@@ -200,14 +200,14 @@ pub const RUNTIME_INIT_JS: &str = r####"  (() => {
         const topupTot = typeof s.topupTotal === 'number' ? s.topupTotal : s.topup_total;
         let extraLabel = null, extraValue = null, extraSubtext = null, extraUsedPercent = null;
         if (topupVal || (typeof topupTot === 'number' && topupTot > 0)) {
-          extraLabel = (typeof s.topupRowLabel === 'string' && s.topupRowLabel.trim()) || '额外的使用额度';
+          extraLabel = (typeof s.topupRowLabel === 'string' && s.topupRowLabel.trim()) || 'Kuota penggunaan tambahan';
           if (typeof topupTot === 'number' && topupTot > 0 && typeof topupBal === 'number') extraUsedPercent = Math.max(0, Math.min(100, Math.round(((topupTot - topupBal) / topupTot) * 100)));
           else if (topupVal) {
             const mp = topupVal.match(/(\d{1,3})\s*%/);
             if (mp) extraUsedPercent = Math.max(0, Math.min(100, parseInt(mp[1], 10)));
           }
-          extraValue = topupVal || (extraUsedPercent !== null ? ('已使用 ' + extraUsedPercent + '%') : null);
-          extraSubtext = '从不过期';
+          extraValue = topupVal || (extraUsedPercent !== null ? ('Terpakai ' + extraUsedPercent + '%') : null);
+          extraSubtext = 'Tidak pernah kedaluwarsa';
         }
         return { planLabel, planValue, planSubtext, planUsedPercent, extraLabel, extraValue, extraSubtext, extraUsedPercent };
       };
@@ -271,13 +271,13 @@ pub const RUNTIME_INIT_JS: &str = r####"  (() => {
           const total = node.total_credits ?? node.monthly_limit ?? node.quota_limit;
           if (typeof total === 'number' && total > 0) {
             const pct = Math.max(0, Math.min(100, Math.round((remCredits / total) * 100)));
-            setQuota('剩余 ' + remCredits + '/' + total, pct);
+            setQuota('Sisa ' + remCredits + '/' + total, pct);
           } else {
-            setQuota('剩余额度 ' + remCredits, null);
+            setQuota('Sisa kuota ' + remCredits, null);
           }
         }
         if (node.code === 'out_of_credits' || node.error === 'rate_limit_exceeded') {
-          setQuota('额度已用尽', 0);
+          setQuota('Kuota habis', 0);
         }
         const keys = Object.keys(node);
         for (let i = 0; i < keys.length && i < 40; i++) {
@@ -625,7 +625,7 @@ pub const RUNTIME_INIT_JS: &str = r####"  (() => {
             const hit = pickApproveBtn(btns);
             if (hit) return hit;
           }
-          // Inline approval cards inside chat stream (e.g. "允许访问网站" / tool call Allow/Deny cards)
+          // Inline approval cards inside chat stream (e.g. site-access permission / tool call Allow/Deny cards)
           const mainEl = document.querySelector('main, [role="main"]');
           if (mainEl) {
             const allBtns = Array.from(mainEl.querySelectorAll('button, [role="button"]'));
@@ -861,7 +861,7 @@ pub const IDENTITY_PROBE_JS: &str = r####"  (() => {
       if (/^\/(login|signin|signup|auth)\b/.test(path)) return mk({ loggedOut: true });
       const isSettingsPath = /^\/(settings|profile|account)\b/.test(path);
       if (!hasComposer && !isSettingsPath && /登录或创建账户|登录\s*Muse|Log in to Muse|Log in or sign up|Continue with email|输入验证码|verification code/i.test(getBodyText())) return mk({ loggedOut: true });
-      if (/^\/blocked\b/.test(path)) return mk({ pageError: '账号需安全验证或受限，请在右侧页面处理' });
+      if (/^\/blocked\b/.test(path)) return mk({ pageError: 'Akun perlu verifikasi keamanan atau dibatasi, tangani di halaman sebelah kanan' });
 
       const isDegradedSettings = isSettingsPath && (() => {
         const bodyText = getBodyText();
@@ -878,7 +878,7 @@ pub const IDENTITY_PROBE_JS: &str = r####"  (() => {
       if (isDegradedSettings) {
         if (!window.__museAuthCheck || window.__museAuthCheck.inflight || !window.__museAuthCheck.checkedAt) return mk({});
         if (window.__museAuthCheck.status === 'invalid') return mk({ loggedOut: true, staleSession: true });
-        return mk({ pageError: '登录态异常，请退出或清理重登' });
+        return mk({ pageError: 'Status login tidak normal, keluar atau bersihkan lalu login lagi' });
       }
       if (!hasComposer && window.__museAuthCheck && window.__museAuthCheck.status === 'invalid') return mk({ loggedOut: true, staleSession: true });
       if (!hasComposer && !/^\/(settings|profile|account)\b/.test(path) && (!window.__museAuthCheck || window.__museAuthCheck.status !== 'ok')) return mk({});
@@ -1131,7 +1131,7 @@ pub fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_tex
         }
         if ((typeof window.__museHasPendingApproval === 'function' && window.__museHasPendingApproval())
             || (typeof window.__museFindAuthPrompt === 'function' && window.__museFindAuthPrompt())) {
-          return JSON.stringify({ ok: false, status: 'needs_auth', error: '检测到页面授权确认，请前往该账号页面点击允许' });
+          return JSON.stringify({ ok: false, status: 'needs_auth', error: 'Konfirmasi otorisasi halaman terdeteksi, buka halaman akun itu dan klik izinkan' });
         }
 
         const loginInputs = document.querySelectorAll('input[type="password"], input[type="email"]');
@@ -1178,7 +1178,7 @@ pub fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_tex
 
         if (!composer) {
           if ((window.__museAuthCheck && window.__museAuthCheck.status === 'invalid') || hasLoginForm || /^\/(login|signin|signup|auth)\b/.test(path)) {
-            return JSON.stringify({ ok: false, status: 'logged_out', error: '该账号登录态已失效，请前往重新登录' });
+            return JSON.stringify({ ok: false, status: 'logged_out', error: 'Status login akun ini kedaluwarsa, silakan login lagi' });
           }
           const bodyTxt = (document.body && document.body.innerText) || '';
           const hasRetryBtn = Array.from(document.querySelectorAll('button, a, [role="button"]')).some((el) => {
@@ -1187,9 +1187,9 @@ pub fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_tex
             return /^(?:重试|Try again|退出|Log out)$/i.test(label);
           });
           if (/^\/blocked\b/.test(path) || (/(?:^|\n)\s*(?:出错了|Something went wrong|Application Error|应用出错)\s*(?:\n|$)/.test(bodyTxt) && hasRetryBtn)) {
-            return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面出错，请检查代理或清理重登' });
+            return JSON.stringify({ ok: false, status: 'page_error', error: 'Halaman akun ini error, periksa proxy atau bersihkan lalu login lagi' });
           }
-          return JSON.stringify({ ok: false, status: 'no_composer', error: '当前页面未找到聊天输入框，请切换至该账号页检查登录状态' });
+          return JSON.stringify({ ok: false, status: 'no_composer', error: 'Kotak input chat tidak ditemukan di halaman saat ini, beralih ke halaman akun itu untuk memeriksa status login' });
         }
 
         const resolveChatColumn = (comp) => {
@@ -1321,7 +1321,7 @@ pub fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_tex
         const baselineMainNorm = normWs(baselineMainText);
         const baselineBlockNorms = baselineBlocks.map((bt) => normWs(stripBaselineTail(bt))).filter((s) => s.length >= 8);
         const lines = promptText.split('\n').map((l) => l.trim()).filter(Boolean);
-        const isFooterLine = (l) => l.includes('不要复述上方方括号标题') || l.includes('不要重复上方协议标签') || l.includes('不要重复以上协议标签');
+        const isFooterLine = (l) => l.includes('jangan ulangi judul dalam kurung siku di atas') || l.includes('不要复述上方方括号标题') || l.includes('不要重复上方协议标签') || l.includes('不要重复以上协议标签');
         const promptNeedle = (lines.length >= 2 && isFooterLine(lines[lines.length - 1]))
           ? lines[lines.length - 2]
           : (lines.length > 0 ? lines[lines.length - 1] : promptText.trim());
@@ -1331,8 +1331,9 @@ pub fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, prompt_tex
           return n40 && (!baselineMainNorm || !baselineMainNorm.includes(n40));
         }) || headCandidates[0] || '';
         const promptHead = headPick.slice(0, 48);
-        const endMarker = '（请直接回答「当前问题」，不要复述上方方括号标题）';
-        const baselineMarkerCount = baselineMainText ? (baselineMainText.split(endMarker).length - 1) : 0;
+        const endMarker = '(Jawab langsung “Pertanyaan saat ini”, jangan ulangi judul dalam kurung siku di atas)';
+        const endMarkerLegacy = '（请直接回答「当前问题」，不要复述上方方括号标题）';
+        const baselineMarkerCount = baselineMainText ? ((baselineMainText.split(endMarker).length - 1) + (baselineMainText.split(endMarkerLegacy).length - 1)) : 0;
         const baselineNeedleCount = (baselineMainText && promptNeedle) ? (baselineMainText.split(promptNeedle).length - 1) : 0;
         const baselineHeadCount = (baselineMainText && promptHead) ? (baselineMainText.split(promptHead).length - 1) : 0;
         const busyRe = /Researching\s+\w+|Searching\s+for\b|正在搜索|正在联网搜索|正在检索|正在读取|正在解析|正在加载|正在生成|正在处理|努力思考中|努力工作中/gi;
@@ -1510,7 +1511,7 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
         const jobId = __JOB_ID__;
         const memberAlias = (__ALIAS__ || '').trim();
         const job = window.__museGroupJobs && window.__museGroupJobs[jobId];
-        if (!job) return JSON.stringify({ state: 'error', text: '', error: '页面已刷新或任务上下文已丢失' });
+        if (!job) return JSON.stringify({ state: 'error', text: '', error: 'Halaman dimuat ulang atau konteks tugas hilang' });
 
         const isVis = (el, minW = 16, minH = 12) => {
           if (!el || !el.isConnected) return false;
@@ -1534,7 +1535,7 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
         }
         if ((typeof window.__museHasPendingApproval === 'function' && window.__museHasPendingApproval())
             || (typeof window.__museFindAuthPrompt === 'function' && window.__museFindAuthPrompt())) {
-          return JSON.stringify({ state: 'needs_auth', text: job.lastText || '', error: '该账号触发授权确认，请前往原生页面点击允许后重试' });
+          return JSON.stringify({ state: 'needs_auth', text: job.lastText || '', error: 'Akun ini memicu konfirmasi otorisasi, buka halaman native, klik izinkan, lalu coba lagi' });
         }
 
         const isInteractiveBtn = (b) => {
@@ -1705,9 +1706,9 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
           const nt = normWs(s);
           if (nt.length >= 12 && promptNormWs.includes(nt)) return true;
           if (job.promptHead && s.includes(job.promptHead) && s.length <= promptNorm.length + 120) return true;
-          if (promptNorm.startsWith('[阶段要求]') && s.startsWith('[阶段要求]') && s.length <= promptNorm.length + 120) return true;
+          if (((promptNorm.startsWith('[阶段要求]') && s.startsWith('[阶段要求]')) || (promptNorm.startsWith('[Persyaratan tahap]') && s.startsWith('[Persyaratan tahap]'))) && s.length <= promptNorm.length + 120) return true;
           if (job.promptNeedle && s === job.promptNeedle && s.length <= promptNorm.length + 12) return true;
-          if ((s.includes('不要复述上方方括号标题') || s.includes('不要重复上方协议标签') || s.includes('不要重复以上协议标签')) && (s.includes('[当前问题]') || s.includes('[用户问题]') || s.includes('[当前群聊发言]'))) return true;
+          if ((s.includes('jangan ulangi judul dalam kurung siku di atas') || s.includes('不要复述上方方括号标题') || s.includes('不要重复上方协议标签') || s.includes('不要重复以上协议标签')) && (s.includes('[Pertanyaan saat ini]') || s.includes('[当前问题]') || s.includes('[用户问题]') || s.includes('[当前群聊发言]'))) return true;
           return false;
         };
 
@@ -1821,10 +1822,14 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
         const allNodes = rawNodeList.filter((el) => !isExcluded(el) && !isMessageWrapper(el) && isVis(el, 20, 12));
 
         const fullMain = extractCleanText(searchRoot, true);
-        const endMarker = '（请直接回答「当前问题」，不要复述上方方括号标题）';
-        const markerIdx = fullMain.lastIndexOf(endMarker);
+        const endMarker = '(Jawab langsung “Pertanyaan saat ini”, jangan ulangi judul dalam kurung siku di atas)';
+        const endMarkerLegacy = '（请直接回答「当前问题」，不要复述上方方括号标题）';
+        const endMarkerIdxNew = fullMain.lastIndexOf(endMarker);
+        const endMarkerIdxLegacy = fullMain.lastIndexOf(endMarkerLegacy);
+        const markerIdx = Math.max(endMarkerIdxNew, endMarkerIdxLegacy);
+        const markerLen = endMarkerIdxLegacy > endMarkerIdxNew ? endMarkerLegacy.length : endMarker.length;
         const needleIdx = job.promptNeedle ? fullMain.lastIndexOf(job.promptNeedle) : -1;
-        const curMarkerCount = fullMain ? (fullMain.split(endMarker).length - 1) : 0;
+        const curMarkerCount = fullMain ? ((fullMain.split(endMarker).length - 1) + (fullMain.split(endMarkerLegacy).length - 1)) : 0;
         const curNeedleCount = (fullMain && job.promptNeedle) ? (fullMain.split(job.promptNeedle).length - 1) : 0;
         const curHeadCount = (fullMain && job.promptHead) ? (fullMain.split(job.promptHead).length - 1) : 0;
         const hasNewMarker = curMarkerCount > (job.baselineMarkerCount || 0);
@@ -1851,7 +1856,7 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
             const rawT = getNodeText(el);
             if (!rawT) continue;
             if (isBaselineNode(el) && (!hasNewUserTurn || isOldBaselineText(rawT))) continue;
-            if (matchesPromptSig(rawT) || (hasNewMarker && !isBaselineNode(el) && rawT.includes(endMarker))) { userIdx = i; break; }
+            if (matchesPromptSig(rawT) || (hasNewMarker && !isBaselineNode(el) && (rawT.includes(endMarker) || rawT.includes(endMarkerLegacy)))) { userIdx = i; break; }
           }
         }
         let userAnchorEl = userIdx >= 0 ? allNodes[userIdx] : null;
@@ -1865,7 +1870,7 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
               const v = (tNode.nodeValue || '').trim();
               if (!v) continue;
               if (isBaselineNode(p) && (!hasNewUserTurn || isOldBaselineText(v))) continue;
-              if (matchesPromptSig(v) || (hasNewMarker && !isBaselineNode(p) && v.includes(endMarker))) userAnchorEl = p;
+              if (matchesPromptSig(v) || (hasNewMarker && !isBaselineNode(p) && (v.includes(endMarker) || v.includes(endMarkerLegacy)))) userAnchorEl = p;
             }
           } catch (_) {}
         }
@@ -2005,7 +2010,7 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
 
           if (!candidateText) {
             let sliceStart = -1;
-            if (hasNewMarker && markerIdx >= 0) sliceStart = markerIdx + endMarker.length;
+            if (hasNewMarker && markerIdx >= 0) sliceStart = markerIdx + markerLen;
             else if (hasNewNeedle && needleIdx >= 0) sliceStart = needleIdx + job.promptNeedle.length;
             if (sliceStart >= 0) {
               const after = cleanChrome(fullMain.slice(sliceStart));
@@ -2072,10 +2077,10 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
         if (!isGenerating && fatalChatNet && (now - (fatalChatNet.updatedAt || fatalChatNet.startedAt)) >= 2500) {
           cleanupJob();
           const msg = (fatalChatNet.status === 401 || fatalChatNet.status === 403)
-            ? ('账号登录态已失效（HTTP ' + fatalChatNet.status + '），请前往该账号页面重新登录')
+            ? ('Status login akun kedaluwarsa (HTTP ' + fatalChatNet.status + '), buka halaman akun itu untuk login lagi')
             : fatalChatNet.status === 429
-              ? '触发站点限流（HTTP 429），请稍后点击重试'
-              : ('接口返回异常（HTTP ' + fatalChatNet.status + (fatalChatNet.errorSnippet ? '：' + fatalChatNet.errorSnippet : '') + '）');
+              ? 'Terkena rate limit situs (HTTP 429), klik coba lagi nanti'
+              : ('API membalas tidak normal (HTTP ' + fatalChatNet.status + (fatalChatNet.errorSnippet ? ': ' + fatalChatNet.errorSnippet : '') + ')');
           return JSON.stringify({ state: 'error', text: '', error: msg });
         }
 
@@ -2086,7 +2091,7 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
         }
 
         if (isAsyncAgent && !job.lastText && !progressText && sentIntoDom && elapsedMs >= 7000) {
-          progressText = okPost ? ('已送达（HTTP ' + okPost.status + '），等待回复…') : '消息已发出，等待回复…';
+          progressText = okPost ? ('Terkirim (HTTP ' + okPost.status + '), menunggu balasan…') : 'Pesan terkirim, menunggu balasan…';
         }
 
         const timedOut = stillUnsent
@@ -2098,12 +2103,12 @@ pub fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str, member_ali
           cleanupJob();
           const waitedSec = Math.round(elapsedMs / 1000);
           const msg = stillUnsent
-            ? '消息已填入但未能自动触发发送，请前往该账号页面检查输入框'
+            ? 'Pesan terisi tetapi kirim otomatis gagal terpicu, periksa kotak input di halaman akun itu'
             : okPost
-              ? ('消息已送达（已等待 ' + waitedSec + ' 秒），但未收到新回复，可前往该账号页查看或点击重试')
+              ? ('Pesan terkirim (menunggu ' + waitedSec + ' detik), tetapi balasan baru belum diterima, buka halaman akun itu atau klik coba lagi')
               : (!sentIntoDom && !relevantNet.some((e) => e.method === 'POST'))
-                ? '未检测到发送请求发出，请检查该账号登录或网络状态后重试'
-                : ('发送后未检测到新回复（已等待 ' + waitedSec + ' 秒），可前往查看或点击重试');
+                ? 'Permintaan kirim tidak terdeteksi terkirim, periksa login atau jaringan akun itu lalu coba lagi'
+                : ('Balasan baru tidak terdeteksi setelah kirim (menunggu ' + waitedSec + ' detik), buka untuk melihat atau klik coba lagi');
           return JSON.stringify({ state: 'error', text: '', error: msg });
         }
 
@@ -2126,7 +2131,7 @@ pub fn build_inject_composer_js(text: &str, auto_submit: bool) -> String {
         const list = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], [role="textbox"]'))
           .filter((el) => !el.disabled && !el.readOnly && el.getBoundingClientRect().width >= 80);
         const el = list.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
-        if (!el) return JSON.stringify({ ok: false, error: '未在当前页面找到 Muse 输入框' });
+        if (!el) return JSON.stringify({ ok: false, error: 'Kotak input Muse tidak ditemukan di halaman saat ini' });
         el.focus();
         if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
           const desc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
@@ -2670,10 +2675,10 @@ pub const RELAY_OPEN_SIDE_CHATS_JS: &str = r####"(() => {
     });
     if (explicitSideBtn) {
       if (explicitSideBtn.getAttribute('aria-expanded') === 'true') {
-        return JSON.stringify({ ok: true, clicked: false, alreadyOpen: true, label: clean(explicitSideBtn.innerText || '旁聊') });
+        return JSON.stringify({ ok: true, clicked: false, alreadyOpen: true, label: clean(explicitSideBtn.innerText || 'Obrolan samping') });
       }
       explicitSideBtn.click();
-      return JSON.stringify({ ok: true, clicked: true, kind: 'side_btn', label: clean(explicitSideBtn.innerText || '旁聊') });
+      return JSON.stringify({ ok: true, clicked: true, kind: 'side_btn', label: clean(explicitSideBtn.innerText || 'Obrolan samping') });
     }
     const openDialog = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"]')).find((d) => isVis(d, 160, 160));
     if (openDialog) return JSON.stringify({ ok: true, clicked: false, alreadyOpen: true });
@@ -2740,7 +2745,7 @@ pub const RELAY_OPEN_SPACES_JS: &str = r####"(() => {
     if (spaceTab) {
       if (spaceTab.getAttribute('aria-expanded') === 'true') return JSON.stringify({ ok: true, clicked: false, alreadyOpen: true });
       spaceTab.click();
-      return JSON.stringify({ ok: true, clicked: true, kind: 'space_tab', label: clean(spaceTab.innerText || spaceTab.getAttribute('aria-label') || '空间') });
+      return JSON.stringify({ ok: true, clicked: true, kind: 'space_tab', label: clean(spaceTab.innerText || spaceTab.getAttribute('aria-label') || 'Ruang') });
     }
     const topLeftBtns = clickables.filter((b) => {
       const r = b.getBoundingClientRect();
@@ -2818,7 +2823,7 @@ pub const RELAY_LIST_THREADS_JS: &str = r####"(() => {
       const key = (pathname || label).toLowerCase();
       if (!key || seenNavKeys.has(key)) return;
       seenNavKeys.add(key);
-      navTabs.push({ label: label || pathname.replace(/^\//, '') || '主聊天', href: fullHref, pathname, active: Boolean(isActive), unread: Boolean(hasUnread) });
+      navTabs.push({ label: label || pathname.replace(/^\//, '') || 'Obrolan utama', href: fullHref, pathname, active: Boolean(isActive), unread: Boolean(hasUnread) });
     };
 
     for (const el of document.querySelectorAll('nav a, nav button, aside a, aside button, [role="navigation"] a, [role="navigation"] button, a[href^="/"]')) {
@@ -2833,7 +2838,7 @@ pub const RELAY_LIST_THREADS_JS: &str = r####"(() => {
       if ((NAV_SECTION_RE.test(label) || FEED_RE.test(label) || (isKnownPath && pathname)) && inBottomOrNav) {
         const isActive = el.getAttribute('aria-current') === 'page' || el.getAttribute('aria-selected') === 'true' || (pathname && pathname === curPath);
         const hasUnread = Boolean(el.querySelector('[class*="unread" i], [class*="dot" i], [class*="badge" i]') || /未读|unread/i.test(aria));
-        const displayLabel = label || (pathname === '/' ? '主聊天' : pathname === '/spaces' ? '空间' : pathname === '/settings' ? '设置' : pathname.replace(/^\//, ''));
+        const displayLabel = label || (pathname === '/' ? 'Obrolan utama' : pathname === '/spaces' ? 'Ruang' : pathname === '/settings' ? 'Pengaturan' : pathname.replace(/^\//, ''));
         addNavTab(displayLabel, fullHref, pathname, isActive, hasUnread);
       }
     }
@@ -3135,7 +3140,7 @@ pub fn build_relay_click_item_js(href: Option<&str>, label: Option<&str>) -> Str
         }}
       }}
     }}
-    return JSON.stringify({{ ok: false, error: '未找到对应入口' }});
+    return JSON.stringify({{ ok: false, error: 'Entri terkait tidak ditemukan' }});
   }} catch (err) {{
     return JSON.stringify({{ ok: false, error: String(err && (err.message || err)) }});
   }}
@@ -3335,7 +3340,7 @@ pub fn build_relay_tap_point_js(x: f64, y: f64) -> String {
     const vx = {x};
     const vy = {y};
     const hit = document.elementFromPoint(vx, vy);
-    if (!hit) return JSON.stringify({{ ok: false, error: '点击位置超出页面范围' }});
+    if (!hit) return JSON.stringify({{ ok: false, error: 'Posisi klik di luar area halaman' }});
     if (hit.tagName === 'IFRAME') {{
       try {{
         const ir = hit.getBoundingClientRect();
@@ -3688,7 +3693,7 @@ pub fn build_relay_click_act_js(act_id: &str, label: &str) -> String {
     for (const f of document.querySelectorAll('iframe')) {{
       try {{ if (tryDoc(f.contentDocument)) return JSON.stringify({{ ok: true, method: 'same_origin_iframe_act' }}); }} catch (_) {{}}
     }}
-    return JSON.stringify({{ ok: false, error: '未找到对应交互元素' }});
+    return JSON.stringify({{ ok: false, error: 'Elemen interaktif terkait tidak ditemukan' }});
   }} catch (err) {{
     return JSON.stringify({{ ok: false, error: String(err && (err.message || err)) }});
   }}
@@ -3711,8 +3716,8 @@ pub const SCAN_SCHEDULED_TASKS_JS: &str = r####"(() => {
       seen.add(key);
       tasks.push({
         title: t,
-        schedule: clean(schedule).slice(0, 60) || '定时执行',
-        status: clean(status).slice(0, 24) || '已启用',
+        schedule: clean(schedule).slice(0, 60) || 'Terjadwal',
+        status: clean(status).slice(0, 24) || 'Aktif',
       });
     };
     const containers = Array.from(document.querySelectorAll('[data-testid*="schedule" i], [data-testid*="task" i], [class*="schedule" i], [class*="reminder" i], [class*="cron" i], aside, [role="complementary"], [role="dialog"]'));
@@ -3743,7 +3748,7 @@ pub const SCAN_SCHEDULED_TASKS_JS: &str = r####"(() => {
           const raw = m[0];
           const titleM = raw.match(/"(?:title|name|label|prompt|description)"\s*:\s*"([^"]{2,80})"/);
           const stM = raw.match(/"(?:status|state)"\s*:\s*"([^"]{2,24})"/);
-          if (titleM) pushTask(titleM[1], m[1], stM ? stM[1] : '已启用');
+          if (titleM) pushTask(titleM[1], m[1], stM ? stM[1] : 'Aktif');
         }
       }
     }

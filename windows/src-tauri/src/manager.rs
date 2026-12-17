@@ -528,7 +528,7 @@ impl AppManager {
         .iter()
         .find(|a| a.id == account_id)
         .cloned()
-        .ok_or_else(|| "账号不存在".to_string())?;
+        .ok_or_else(|| "Akun tidak ditemukan".to_string())?;
       if let Some(entry) = st.warm_pool.get_mut(account_id) {
         entry.last_used_ms = now_ms();
         let lbl = entry.webview_label.clone();
@@ -566,7 +566,7 @@ impl AppManager {
     let label = format!("acc-{}", acc.id);
     let main_win = app
       .get_window("main")
-      .ok_or_else(|| "主窗口不存在".to_string())?;
+      .ok_or_else(|| "Jendela utama tidak ditemukan".to_string())?;
     let (left_w, top_inset, stage_w, stage_h) =
       Self::stage_bounds_for_window(app, sidebar_collapsed, mini_mode);
 
@@ -624,7 +624,7 @@ impl AppManager {
         LogicalPosition::new(left_w, top_inset),
         LogicalSize::new(stage_w, stage_h),
       )
-      .map_err(|e| format!("创建账号视图失败：{e}"))?;
+      .map_err(|e| format!("Membuat tampilan akun gagal: {e}"))?;
 
     if !foreground {
       let _ = wv.hide();
@@ -762,7 +762,7 @@ impl AppManager {
                   item.error = None;
                 } else if item.status != "canceled" {
                   item.status = "error".into();
-                  item.error = Some("下载未完成".into());
+                  item.error = Some("Unduhan belum selesai".into());
                 }
                 item.updated_at_ms = now_ms();
               }
@@ -932,6 +932,8 @@ impl AppManager {
           if st.store.accounts[idx].auto_alias
             || st.store.accounts[idx].alias.starts_with("待登录账号")
             || st.store.accounts[idx].alias.starts_with("Muse 账号")
+            || st.store.accounts[idx].alias.starts_with("Akun menunggu login")
+            || st.store.accounts[idx].alias.starts_with("Akun Muse")
           {
             st.store.accounts[idx].alias = email;
             st.store.accounts[idx].auto_alias = true;
@@ -1057,7 +1059,7 @@ impl AppManager {
         return Self::make_snapshot_locked(&st);
       }
       st.update_state.status = "checking".into();
-      st.update_state.message = Some("正在检查 GitHub 最新版本…".into());
+      st.update_state.message = Some("Memeriksa versi terbaru GitHub…".into());
       st.update_state.current_version.clone()
     };
     self.emit_snapshot(app).await;
@@ -1068,7 +1070,7 @@ impl AppManager {
       if !silent {
         if res.has_update {
           st.notice = Some(format!(
-            "发现新版本 v{}，点击右上角「更新」即可自动安装",
+            "Versi baru ditemukan v{}, klik “Perbarui” di kanan atas untuk instal otomatis",
             res.latest_version.as_deref().unwrap_or("")
           ));
         } else if let Some(msg) = &res.message {
@@ -1309,9 +1311,9 @@ impl AppManager {
           } else if let Some(em) = &email_hint {
             em.clone()
           } else if cookies.is_empty() {
-            format!("待登录账号 {count}")
+            format!("Akun menunggu login {count}")
           } else {
-            format!("Muse 账号 {count}")
+            format!("Akun Muse {count}")
           };
           st.store.accounts.push(MuseAccountRecord {
             id: id.clone(),
@@ -1338,7 +1340,7 @@ impl AppManager {
           st.active_account_id = Some(id.clone());
           st.store.last_active_account_id = Some(id.clone());
           st.active_section = "accounts".into();
-          st.notice = Some("已创建独立隔离 Muse 账号容器".into());
+          st.notice = Some("Kontainer akun Muse terisolasi mandiri telah dibuat".into());
           id
         };
         let _ = self.ensure_account_view(app, &new_id, true).await;
@@ -1349,11 +1351,11 @@ impl AppManager {
       }
 
       "selectAccount" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
         {
           let mut st = self.inner.lock().await;
           if !st.store.accounts.iter().any(|a| a.id == id) {
-            return Err("账号不存在".into());
+            return Err("Akun tidak ditemukan".into());
           }
           let prev_active = st.active_account_id.clone();
           if st.split_secondary_account_id.as_deref() == Some(id.as_str()) {
@@ -1368,15 +1370,15 @@ impl AppManager {
       }
 
       "updateAccount" => {
-        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?.to_string();
+        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?.to_string();
         let mut needs_recreate = false;
         let mut imported_cookies: Vec<CookieSpec> = vec![];
         {
           let mut st = self.inner.lock().await;
-          let idx = st.store.accounts.iter().position(|a| a.id == id).ok_or("账号不存在")?;
+          let idx = st.store.accounts.iter().position(|a| a.id == id).ok_or("Akun tidak ditemukan")?;
           if let Some(a) = arg0.get("alias").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
             let next: String = a.chars().take(48).collect();
-            if next != st.store.accounts[idx].alias && !next.starts_with("待登录账号") {
+            if next != st.store.accounts[idx].alias && !next.starts_with("待登录账号") && !next.starts_with("Akun menunggu login") {
               st.store.accounts[idx].alias = next;
               st.store.accounts[idx].auto_alias = false;
             }
@@ -1441,7 +1443,7 @@ impl AppManager {
               }
             }
           }
-          st.notice = Some("已保存账号配置".into());
+          st.notice = Some("Konfigurasi akun tersimpan".into());
         }
         if needs_recreate || !imported_cookies.is_empty() {
           let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
@@ -1454,7 +1456,7 @@ impl AppManager {
       }
 
       "togglePinAccount" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?;
+        let id = arg0.as_str().ok_or("ID akun hilang")?;
         {
           let mut st = self.inner.lock().await;
           if let Some(a) = st.store.accounts.iter_mut().find(|a| a.id == id) {
@@ -1465,7 +1467,7 @@ impl AppManager {
       }
 
       "deleteAccount" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
         let prof_dir = {
           let mut st = self.inner.lock().await;
           if let Some(rem) = st.warm_pool.remove(&id) {
@@ -1486,7 +1488,7 @@ impl AppManager {
           }
           st.account_errors.remove(&id);
           st.account_bot_states.remove(&id);
-          st.notice = Some("已删除账号及其隔离数据目录".into());
+          st.notice = Some("Akun dan direktori data terisolasinya telah dihapus".into());
           st.user_data_dir.join("profiles").join(&id)
         };
         let _ = fs::remove_dir_all(prof_dir);
@@ -1520,7 +1522,7 @@ impl AppManager {
       }
 
       "clearAccountSession" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
         let prof_dir = {
           let mut st = self.inner.lock().await;
           if let Some(rem) = st.warm_pool.remove(&id) {
@@ -1539,7 +1541,7 @@ impl AppManager {
             a.cookie_expires_at_ms = None;
             a.cookie_session_only = false;
           }
-          st.notice = Some("已清理该账号会话，请重新登录".into());
+          st.notice = Some("Sesi akun ini telah dibersihkan, silakan login lagi".into());
           st.user_data_dir.join("profiles").join(&id)
         };
         let _ = fs::remove_dir_all(&prof_dir);
@@ -1571,7 +1573,7 @@ impl AppManager {
       }
 
       "copyAccountCookies" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?;
+        let id = arg0.as_str().ok_or("ID akun hilang")?;
         let fmt = arg1.as_str().unwrap_or("netscape");
         let label = self.ensure_account_view(app, id, false).await?;
         let mut specs: Vec<CookieSpec> = Vec::new();
@@ -1590,7 +1592,7 @@ impl AppManager {
         }
         {
           let mut st = self.inner.lock().await;
-          st.notice = Some(format!("已复制 {} 条 Cookie（{fmt}）", specs.len()));
+          st.notice = Some(format!("{} Cookie disalin ({fmt})", specs.len()));
         }
         self.emit_snapshot(app).await;
         Ok(json!({ "count": specs.len(), "format": fmt }))
@@ -1646,7 +1648,7 @@ impl AppManager {
         }
         {
           let mut st = self.inner.lock().await;
-          st.notice = Some("已复制当前 Muse 页面链接".into());
+          st.notice = Some("Tautan halaman Muse saat ini disalin".into());
         }
         self.emit_snapshot(app).await;
         Ok(json!({ "url": url_str }))
@@ -1658,14 +1660,14 @@ impl AppManager {
           self.pick_best_quota_locked(&st, st.active_account_id.as_deref())
         };
         let Some(target) = best_id else {
-          return Err("暂无其他可用账号".into());
+          return Err("Belum ada akun lain yang tersedia".into());
         };
         {
           let mut st = self.inner.lock().await;
           st.active_account_id = Some(target.clone());
           st.store.last_active_account_id = Some(target.clone());
           st.active_section = "accounts".into();
-          st.notice = Some("已自动切换到额度最充裕的账号".into());
+          st.notice = Some("Otomatis beralih ke akun dengan kuota terbanyak".into());
         }
         let _ = self.ensure_account_view(app, &target, true).await;
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
@@ -1692,7 +1694,7 @@ impl AppManager {
             .filter_map(|m| {
               let role_raw = m.get("role").and_then(|r| r.as_str()).unwrap_or("message");
               let role = match role_raw {
-                "user" => "用户",
+                "user" => "Pengguna",
                 "assistant" => "Muse",
                 other => other,
               };
@@ -1712,15 +1714,15 @@ impl AppManager {
           excerpt = recent.join("\n\n").chars().take(3600).collect();
         }
         if excerpt.trim().is_empty() {
-          return Err("当前页面未提取到对话记录，请先在对话页使用续聊".into());
+          return Err("Catatan chat tidak terekstrak dari halaman saat ini, gunakan lanjut chat di halaman chat dulu".into());
         }
         let best_id = {
           let st = self.inner.lock().await;
           self.pick_best_quota_locked(&st, st.active_account_id.as_deref())
         }
-        .ok_or("暂无其他可用账号可接力续聊")?;
+        .ok_or("Belum ada akun lain untuk estafet lanjut chat")?;
         let handoff = format!(
-          "请承接以下上文继续帮我处理（这是刚从另一个 Muse 账号交接过来的对话上下文）：\n\n{excerpt}\n\n请简要确认已理解上下文，然后等待我的下一步指令。"
+          "Lanjutkan konteks berikut untuk membantuku (ini konteks chat yang baru diserahkan dari akun Muse lain):\n\n{excerpt}\n\nKonfirmasi singkat bahwa konteks dipahami, lalu tunggu instruksi berikutnya."
         );
         if let Ok(mut cb) = arboard::Clipboard::new() {
           let _ = cb.set_text(handoff.clone());
@@ -1730,7 +1732,7 @@ impl AppManager {
           st.active_account_id = Some(best_id.clone());
           st.store.last_active_account_id = Some(best_id.clone());
           st.active_section = "accounts".into();
-          st.notice = Some("已切换至最充裕账号并填入交接上下文（同时已备份到剪贴板）".into());
+          st.notice = Some("Beralih ke akun kuota terbanyak dan konteks serah terima diisi (juga dicadangkan ke clipboard)".into());
         }
         let lbl = self.ensure_account_view(app, &best_id, true).await?;
         for _ in 0..24 {
@@ -1763,7 +1765,7 @@ impl AppManager {
         let label = arg0.get("label").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let content = arg0.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         if label.is_empty() || content.is_empty() {
-          return Err("标题和内容不能为空".into());
+          return Err("Judul dan isi tidak boleh kosong".into());
         }
         {
           let mut st = self.inner.lock().await;
@@ -1779,23 +1781,23 @@ impl AppManager {
               content,
             });
           }
-          st.notice = Some("已保存常用指令".into());
+          st.notice = Some("Perintah umum tersimpan".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "deleteQuickPrompt" => {
-        let id = arg0.as_str().ok_or("缺少指令 ID")?;
+        let id = arg0.as_str().ok_or("ID perintah hilang")?;
         {
           let mut st = self.inner.lock().await;
           st.store.quick_prompts.retain(|p| p.id != id);
-          st.notice = Some("已删除常用指令".into());
+          st.notice = Some("Perintah umum dihapus".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "openMetaAccountCenter" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
         {
           let mut st = self.inner.lock().await;
           if let Some(a) = st.store.accounts.iter_mut().find(|a| a.id == id) {
@@ -1803,7 +1805,7 @@ impl AppManager {
           }
           st.active_account_id = Some(id.clone());
           st.active_section = "accounts".into();
-          st.notice = Some("已打开 Meta 账户中心（将自动同步真实登录邮箱）".into());
+          st.notice = Some("Pusat Akun Meta dibuka (email login asli akan disinkronkan otomatis)".into());
         }
         let lbl = self.ensure_account_view(app, &id, true).await?;
         if let Some(wv) = app.get_webview(&lbl) {
@@ -1813,7 +1815,7 @@ impl AppManager {
       }
 
       "openMuseSpaces" => {
-        let id = arg0.as_str().ok_or("缺少账号 ID")?.to_string();
+        let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
         {
           let mut st = self.inner.lock().await;
           st.active_account_id = Some(id.clone());
@@ -1903,9 +1905,9 @@ impl AppManager {
             };
           }
           st.notice = Some(if st.store.settings.relay.enabled {
-            "已开启手机互联（Muse Relay）".into()
+            "Interkoneksi ponsel aktif (Muse Relay)".into()
           } else {
-            "已关闭手机互联".into()
+            "Interkoneksi ponsel nonaktif".into()
           });
           st.store.settings.relay.clone()
         };
@@ -1936,7 +1938,7 @@ impl AppManager {
           st.store.settings.relay.token = generate_random_hex(16);
           st.store.settings.relay.room_id = generate_random_hex(12);
           st.store.settings.relay.e2ee_key = generate_relay_e2ee_key();
-          st.notice = Some("已重置配对密钥，旧设备需重新扫码配对".into());
+          st.notice = Some("Kunci pairing direset, perangkat lama perlu pindai kode lagi untuk pairing".into());
           st.store.settings.relay.clone()
         };
         crate::relay::apply_relay_config(Arc::clone(self), app.clone(), cfg);
@@ -1947,12 +1949,12 @@ impl AppManager {
         let text = arg0.as_str().unwrap_or("");
         let auto_sub = arg1.as_bool().unwrap_or(false);
         let Some(wv) = self.active_muse_webview(app).await else {
-          return Ok(json!({ "ok": false, "error": "当前未选中 Muse 账号" }));
+          return Ok(json!({ "ok": false, "error": "Akun Muse belum dipilih saat ini" }));
         };
         let js = muse_scripts::build_inject_composer_js(text, auto_sub);
         let res = Self::eval_json(&wv, &js)
           .await
-          .unwrap_or_else(|| json!({ "ok": false, "error": "注入失败" }));
+          .unwrap_or_else(|| json!({ "ok": false, "error": "Injeksi gagal" }));
         Ok(res)
       }
 
@@ -1961,7 +1963,7 @@ impl AppManager {
         let text = arg1.as_str().unwrap_or("");
         let auto_sub = arg2.as_bool().unwrap_or(false);
         if target_id.is_empty() {
-          return Ok(json!({ "ok": false, "error": "缺少目标账号 ID" }));
+          return Ok(json!({ "ok": false, "error": "ID akun tujuan hilang" }));
         }
         let is_fg = {
           let st = self.inner.lock().await;
@@ -1974,22 +1976,22 @@ impl AppManager {
           st.warm_pool.get(&target_id).map(|e| e.webview_label.clone())
         };
         let Some(label) = label_opt else {
-          return Ok(json!({ "ok": false, "error": "账号容器未就绪" }));
+          return Ok(json!({ "ok": false, "error": "Kontainer akun belum siap" }));
         };
         let Some(wv) = app.get_webview(&label) else {
-          return Ok(json!({ "ok": false, "error": "账号视图不可用" }));
+          return Ok(json!({ "ok": false, "error": "Tampilan akun tidak tersedia" }));
         };
         let js = muse_scripts::build_inject_composer_js(text, auto_sub);
         let res = Self::eval_json(&wv, &js)
           .await
-          .unwrap_or_else(|| json!({ "ok": false, "error": "注入失败" }));
+          .unwrap_or_else(|| json!({ "ok": false, "error": "Injeksi gagal" }));
         Ok(res)
       }
 
       "readActiveMuseLatestReply" => {
         let active_id = { self.inner.lock().await.active_account_id.clone() };
         let Some(wv) = self.active_muse_webview(app).await else {
-          return Ok(json!({ "ok": false, "text": "", "error": "当前未选中 Muse 账号" }));
+          return Ok(json!({ "ok": false, "text": "", "error": "Akun Muse belum dipilih saat ini" }));
         };
         let val = Self::eval_json(&wv, muse_scripts::RELAY_READ_CHAT_JS)
           .await
@@ -2010,7 +2012,7 @@ impl AppManager {
 
       "exportActiveConversation" => {
         let Some(wv) = self.active_muse_webview(app).await else {
-          return Err("请先打开一个 Muse 账号会话".into());
+          return Err("Buka sesi akun Muse dulu".into());
         };
         let mut val = Self::eval_json(&wv, muse_scripts::RELAY_READ_CHAT_JS)
           .await
@@ -2037,19 +2039,19 @@ impl AppManager {
           })
           .collect();
         if clean_msgs.is_empty() {
-          return Err("当前页面未检测到可导出的对话消息".into());
+          return Err("Pesan chat yang dapat diekspor tidak terdeteksi di halaman saat ini".into());
         }
         let title = val
           .get("title")
           .and_then(|v| v.as_str())
           .filter(|s| !s.trim().is_empty())
-          .unwrap_or("Muse 对话导出");
+          .unwrap_or("Ekspor chat Muse");
         let url = val
           .get("url")
           .and_then(|v| v.as_str())
           .filter(|s| !s.trim().is_empty())
           .unwrap_or("https://muse.ai/");
-        let mut md = format!("# {title}\n\n- 页面：{url}\n\n---\n\n");
+        let mut md = format!("# {title}\n\n- Halaman: {url}\n\n---\n\n");
         for (role, txt) in &clean_msgs {
           md.push_str(&format!("### {role}\n\n{txt}\n\n"));
         }
@@ -2058,10 +2060,10 @@ impl AppManager {
           .add_filter("Markdown", &["md"])
           .save_file()
         {
-          fs::write(&save_path, md).map_err(|e| format!("保存失败：{e}"))?;
+          fs::write(&save_path, md).map_err(|e| format!("Simpan gagal: {e}"))?;
           {
             let mut st = self.inner.lock().await;
-            st.notice = Some(format!("已导出 {} 条对话", clean_msgs.len()));
+            st.notice = Some(format!("{} chat diekspor", clean_msgs.len()));
           }
           self.emit_snapshot(app).await;
           return Ok(json!({ "savedPath": save_path.to_string_lossy(), "messageCount": clean_msgs.len() }));
@@ -2085,7 +2087,7 @@ impl AppManager {
         let name = arg0.as_str().unwrap_or("").trim().to_string();
         let members: Vec<MemberKey> = serde_json::from_value(arg1).unwrap_or_default();
         if name.is_empty() || members.is_empty() {
-          return Err("群聊名称和成员不能为空".into());
+          return Err("Nama dan anggota grup tidak boleh kosong".into());
         }
         {
           let mut st = self.inner.lock().await;
@@ -2114,12 +2116,12 @@ impl AppManager {
       }
 
       "updateGroupChat" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("ID grup hilang")?;
         let name = arg1.as_str().unwrap_or("").trim().to_string();
         let members: Vec<MemberKey> = serde_json::from_value(arg2).unwrap_or_default();
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Grup tidak ditemukan")?;
           if !name.is_empty() { g.name = name; }
           if !members.is_empty() { g.members = members; }
         }
@@ -2127,7 +2129,7 @@ impl AppManager {
       }
 
       "deleteGroupChat" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("ID grup hilang")?;
         {
           let mut st = self.inner.lock().await;
           st.store.group_chats.retain(|g| g.id != gid);
@@ -2139,13 +2141,13 @@ impl AppManager {
       }
 
       "updateGroupKnowledge" => {
-        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?;
+        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("groupId hilang")?;
         let ctx = arg0.get("sharedContext").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let skills: Vec<GroupSharedSkill> = serde_json::from_value(arg0.get("sharedSkills").cloned().unwrap_or(json!([]))).unwrap_or_default();
         let roles: Vec<GroupMemberRole> = serde_json::from_value(arg0.get("memberRoles").cloned().unwrap_or(json!([]))).unwrap_or_default();
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Grup tidak ditemukan")?;
           g.shared_context = ctx;
           g.shared_skills = skills;
           g.member_roles = roles;
@@ -2154,7 +2156,7 @@ impl AppManager {
       }
 
       "appendGroupSharedContext" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("ID grup hilang")?;
         let snippet = arg1.as_str().unwrap_or("").trim();
         if !snippet.is_empty() {
           let mut st = self.inner.lock().await;
@@ -2169,27 +2171,27 @@ impl AppManager {
       }
 
       "pinLatestRoundConclusion" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("ID grup hilang")?;
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
-          let summary = summarize_latest_round(g).ok_or("当前没有可沉淀的完整回复")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Grup tidak ditemukan")?;
+          let summary = summarize_latest_round(g).ok_or("Belum ada balasan lengkap yang dapat disimpan saat ini")?;
           if !g.shared_context.trim().is_empty() {
             g.shared_context.push_str("\n\n");
           }
           g.shared_context.push_str(&summary);
-          st.notice = Some("已将本轮结论沉淀至群聊共享上下文".into());
+          st.notice = Some("Kesimpulan ronde ini disimpan ke konteks bersama grup".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "updateGroupWorkflow" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("ID grup hilang")?;
         let mode = arg1.as_str().unwrap_or("parallel").to_string();
         let hops = arg2.as_i64().unwrap_or(2).clamp(1, 5) as i32;
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Grup tidak ditemukan")?;
           g.workflow_mode = mode;
           g.max_relay_hops = hops;
         }
@@ -2197,11 +2199,11 @@ impl AppManager {
       }
 
       "startGroupNewTopic" => {
-        let gid = arg0.as_str().ok_or("缺少群聊 ID")?;
+        let gid = arg0.as_str().ok_or("ID grup hilang")?;
         let keep_ctx = arg1.as_bool().unwrap_or(true);
         {
           let mut st = self.inner.lock().await;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Grup tidak ditemukan")?;
           g.messages.clear();
           g.thread_bindings.clear();
           if !keep_ctx {
@@ -2213,7 +2215,7 @@ impl AppManager {
       }
 
       "sendGroupMessage" => {
-        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?.to_string();
+        let gid = arg0.get("groupId").and_then(|v| v.as_str()).ok_or("groupId hilang")?.to_string();
         let content = arg0.get("content").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
         let targets: Option<Vec<MemberKey>> = arg0.get("targetMembers").and_then(|v| serde_json::from_value(v.clone()).ok());
         let auto_ch: Option<Vec<String>> = arg0.get("autoChannels").and_then(|v| serde_json::from_value(v.clone()).ok());
@@ -2222,8 +2224,8 @@ impl AppManager {
       }
 
       "retryGroupMessage" => {
-        let gid = arg0.as_str().ok_or("缺少 groupId")?.to_string();
-        let mid = arg1.as_str().ok_or("缺少 messageId")?.to_string();
+        let gid = arg0.as_str().ok_or("groupId hilang")?.to_string();
+        let mid = arg1.as_str().ok_or("messageId hilang")?.to_string();
         let snap = self.retry_group_message(app, gid, mid).await?;
         Ok(serde_json::to_value(snap).unwrap())
       }
@@ -2233,7 +2235,7 @@ impl AppManager {
         let id = arg0.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
         let kind = arg0.get("kind").and_then(|v| v.as_str()).unwrap_or("openai_api").to_string();
         let name = arg0.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        if name.is_empty() { return Err("名称不能为空".into()); }
+        if name.is_empty() { return Err("Nama tidak boleh kosong".into()); }
         let rec = ExternalAgentRecord {
           id: id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
           kind,
@@ -2258,7 +2260,7 @@ impl AppManager {
       }
 
       "deleteExternalAgent" => {
-        let id = arg0.as_str().ok_or("缺少外部成员 ID")?;
+        let id = arg0.as_str().ok_or("ID anggota eksternal hilang")?;
         {
           let mut st = self.inner.lock().await;
           st.store.external_agents.retain(|e| e.id != id);
@@ -2273,7 +2275,7 @@ impl AppManager {
       "upsertSkill" => {
         let id = arg0.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from);
         let name = arg0.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-        if name.is_empty() { return Err("Skill 名称不能为空".into()); }
+        if name.is_empty() { return Err("Nama Skill tidak boleh kosong".into()); }
         let raw_slug = arg0.get("slug").and_then(|v| v.as_str()).unwrap_or("").trim();
         let slug = if raw_slug.is_empty() { slugify_skill_name(&name) } else { slugify_skill_name(raw_slug) };
         let rec = SkillRecord {
@@ -2281,7 +2283,7 @@ impl AppManager {
           name,
           slug,
           description: arg0.get("description").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-          category: arg0.get("category").and_then(|v| v.as_str()).unwrap_or("自定义").to_string(),
+          category: arg0.get("category").and_then(|v| v.as_str()).unwrap_or("Kustom").to_string(),
           content: arg0.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string(),
           enabled: arg0.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
           scope: arg0.get("scope").and_then(|v| v.as_str()).unwrap_or("global").to_string(),
@@ -2302,7 +2304,7 @@ impl AppManager {
       }
 
       "toggleSkill" => {
-        let id = arg0.as_str().ok_or("缺少 Skill ID")?;
+        let id = arg0.as_str().ok_or("ID Skill hilang")?;
         let en = arg1.as_bool().unwrap_or(true);
         {
           let mut st = self.inner.lock().await;
@@ -2315,7 +2317,7 @@ impl AppManager {
       }
 
       "deleteSkill" => {
-        let id = arg0.as_str().ok_or("缺少 Skill ID")?;
+        let id = arg0.as_str().ok_or("ID Skill hilang")?;
         {
           let mut st = self.inner.lock().await;
           st.store.skills.retain(|s| s.id != id);
@@ -2343,7 +2345,7 @@ impl AppManager {
               imported += 1;
             }
           }
-          st.notice = Some(format!("已导入 {imported} 个 SKILL.md"));
+          st.notice = Some(format!("{imported} SKILL.md diimpor"));
         }
         self.sync_plugins_to_all(app).await;
         let snap = self.persist_and_emit(app).await;
@@ -2372,7 +2374,7 @@ impl AppManager {
             }
           }
           st.store.settings.skills_watch_dir = dir.to_string_lossy().to_string();
-          st.notice = Some(format!("已从目录扫描导入 {count} 个 Skill"));
+          st.notice = Some(format!("{count} Skill diimpor dari pemindaian direktori"));
         }
         self.sync_plugins_to_all(app).await;
         let snap = self.persist_and_emit(app).await;
@@ -2380,7 +2382,7 @@ impl AppManager {
       }
 
       "exportSkillMarkdown" => {
-        let id = arg0.as_str().ok_or("缺少 Skill ID")?;
+        let id = arg0.as_str().ok_or("ID Skill hilang")?;
         let sk = self
           .inner
           .lock()
@@ -2390,7 +2392,7 @@ impl AppManager {
           .iter()
           .find(|s| s.id == id)
           .cloned()
-          .ok_or("技能不存在")?;
+          .ok_or("Skill tidak ditemukan")?;
         if let Some(path) = rfd::FileDialog::new()
           .set_file_name(&format!("{}-SKILL.md", sk.slug))
           .save_file()
@@ -2402,12 +2404,12 @@ impl AppManager {
       }
 
       "attachSkillToGroup" => {
-        let sid = arg0.as_str().ok_or("缺少 skillId")?;
-        let gid = arg1.as_str().ok_or("缺少 groupId")?;
+        let sid = arg0.as_str().ok_or("skillId hilang")?;
+        let gid = arg1.as_str().ok_or("groupId hilang")?;
         {
           let mut st = self.inner.lock().await;
-          let sk = st.store.skills.iter().find(|s| s.id == sid).cloned().ok_or("技能不存在")?;
-          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("群聊不存在")?;
+          let sk = st.store.skills.iter().find(|s| s.id == sid).cloned().ok_or("Skill tidak ditemukan")?;
+          let g = st.store.group_chats.iter_mut().find(|x| x.id == gid).ok_or("Grup tidak ditemukan")?;
           if let Some(existing) = g.shared_skills.iter_mut().find(|x| x.name == sk.name) {
             existing.content = sk.content;
             existing.enabled = true;
@@ -2421,17 +2423,17 @@ impl AppManager {
               global_skill_id: Some(sk.id),
             });
           }
-          st.notice = Some(format!("已将「{}」挂载到群聊", sk.name));
+          st.notice = Some(format!("“{}” dipasang ke grup", sk.name));
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
 
       "togglePlugin" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
+        let pid = arg0.as_str().ok_or("pluginId hilang")?;
         let en = arg1.as_bool().unwrap_or(true);
         {
           let mut st = self.inner.lock().await;
-          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("插件不存在")?;
+          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("Plugin tidak ditemukan")?;
           pl.enabled = en;
           if pid == "builtin-auto-approve" {
             st.store.settings.auto_approve = en;
@@ -2447,10 +2449,10 @@ impl AppManager {
       }
 
       "updatePluginConfig" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
+        let pid = arg0.as_str().ok_or("pluginId hilang")?;
         {
           let mut st = self.inner.lock().await;
-          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("插件不存在")?;
+          let pl = st.store.plugins.iter_mut().find(|p| p.id == pid).ok_or("Plugin tidak ditemukan")?;
           if let Some(obj) = arg1.as_object() {
             for (k, v) in obj {
               pl.config.insert(k.clone(), v.clone());
@@ -2500,7 +2502,7 @@ impl AppManager {
               );
             }
           }
-          st.notice = Some(format!("已安装插件「{}」", pl.name));
+          st.notice = Some(format!("Plugin “{}” terinstal", pl.name));
         }
         self.sync_plugins_to_all(app).await;
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
@@ -2518,8 +2520,8 @@ impl AppManager {
       }
 
       "exportPluginJson" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
-        let pl = self.inner.lock().await.store.plugins.iter().find(|p| p.id == pid).cloned().ok_or("插件不存在")?;
+        let pid = arg0.as_str().ok_or("pluginId hilang")?;
+        let pl = self.inner.lock().await.store.plugins.iter().find(|p| p.id == pid).cloned().ok_or("Plugin tidak ditemukan")?;
         if let Some(path) = rfd::FileDialog::new().set_file_name(&format!("{}.muse-plugin.json", pl.id)).save_file() {
           fs::write(&path, serde_json::to_string_pretty(&pl).unwrap()).map_err(|e| e.to_string())?;
           return Ok(json!({ "savedPath": path.to_string_lossy() }));
@@ -2528,12 +2530,12 @@ impl AppManager {
       }
 
       "deletePlugin" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
+        let pid = arg0.as_str().ok_or("pluginId hilang")?;
         {
           let mut st = self.inner.lock().await;
-          let idx = st.store.plugins.iter().position(|p| p.id == pid).ok_or("插件不存在")?;
+          let idx = st.store.plugins.iter().position(|p| p.id == pid).ok_or("Plugin tidak ditemukan")?;
           if st.store.plugins[idx].builtin {
-            return Err("内置插件不支持删除".into());
+            return Err("Plugin bawaan tidak dapat dihapus".into());
           }
           st.store.plugins.remove(idx);
           st.store.skills.retain(|s| s.plugin_id.as_deref() != Some(pid));
@@ -2543,18 +2545,18 @@ impl AppManager {
       }
 
       "runPluginWebhook" => {
-        let pid = arg0.as_str().ok_or("缺少 pluginId")?;
-        let wid = arg1.as_str().ok_or("缺少 webhookId")?;
+        let pid = arg0.as_str().ok_or("pluginId hilang")?;
+        let wid = arg1.as_str().ok_or("webhookId hilang")?;
         let input = arg2.as_str().unwrap_or("");
         let (action, acc_name) = {
           let st = self.inner.lock().await;
-          let pl = st.store.plugins.iter().find(|p| p.id == pid && p.enabled).ok_or("插件未启用")?;
+          let pl = st.store.plugins.iter().find(|p| p.id == pid && p.enabled).ok_or("Plugin belum aktif")?;
           let act = pl
             .webhooks
             .as_ref()
             .and_then(|w| w.iter().find(|x| x.id == wid))
             .cloned()
-            .ok_or("Webhook 不存在")?;
+            .ok_or("Webhook tidak ditemukan")?;
           let acc = st
             .store
             .accounts
@@ -2579,12 +2581,12 @@ impl AppManager {
         let arr: Vec<SiteAdapterConfig> = if raw.is_empty() {
           vec![]
         } else {
-          serde_json::from_str(raw).map_err(|_| "站点适配 JSON 格式无效".to_string())?
+          serde_json::from_str(raw).map_err(|_| "Format JSON adaptasi situs tidak valid".to_string())?
         };
         {
           let mut st = self.inner.lock().await;
           st.store.site_adapter_overrides = arr;
-          st.notice = Some("已更新站点适配规则".into());
+          st.notice = Some("Aturan adaptasi situs diperbarui".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
@@ -2593,7 +2595,7 @@ impl AppManager {
         {
           let mut st = self.inner.lock().await;
           st.store.site_adapter_overrides.clear();
-          st.notice = Some("已恢复默认 Muse 站点适配规则".into());
+          st.notice = Some("Aturan adaptasi situs Muse default dipulihkan".into());
         }
         Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
       }
@@ -2651,12 +2653,12 @@ impl AppManager {
             .download_url
             .clone()
             .filter(|u| !u.is_empty())
-            .ok_or("当前 Release 暂未包含 Windows 安装包，请点「前往 GitHub」手动下载")?;
+            .ok_or("Release saat ini belum menyertakan installer Windows, klik “Ke GitHub” untuk unduh manual")?;
           let checksum = st.update_state.checksum_url.clone();
           let sz = st.update_state.asset_size;
           st.update_state.status = "downloading".into();
           st.update_state.progress = 0.05;
-          st.update_state.message = Some("正在下载 Windows 安装包…".into());
+          st.update_state.message = Some("Mengunduh installer Windows…".into());
           (url, checksum, sz)
         };
         self.emit_snapshot(app).await;
@@ -2710,7 +2712,7 @@ impl AppManager {
           fs::write(&path, serde_json::to_string_pretty(&env).unwrap()).map_err(|e| e.to_string())?;
           {
             let mut st = self.inner.lock().await;
-            st.notice = Some(format!("已加密导出 {} 个账号", env.summary.account_count));
+            st.notice = Some(format!("{} akun diekspor terenkripsi", env.summary.account_count));
           }
           self.emit_snapshot(app).await;
           return Ok(json!({
@@ -2770,7 +2772,7 @@ impl AppManager {
             if st.active_account_id.is_none() {
               st.active_account_id = st.store.accounts.first().map(|a| a.id.clone());
             }
-            st.notice = Some(format!("已导入 {count} 个旧版账号"));
+            st.notice = Some(format!("{count} akun versi lama diimpor"));
           }
           let snap = self.persist_and_emit(app).await;
           return Ok(json!({ "snapshot": snap, "imported": count }));
@@ -2780,7 +2782,7 @@ impl AppManager {
       }
 
       "testWebDav" => {
-        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "WebDAV 配置无效")?;
+        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "Konfigurasi WebDAV tidak valid")?;
         {
           let mut st = self.inner.lock().await;
           st.store.settings.webdav = cfg.clone();
@@ -2790,7 +2792,7 @@ impl AppManager {
       }
 
       "pushWebDav" => {
-        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "WebDAV 配置无效")?;
+        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "Konfigurasi WebDAV tidak valid")?;
         let pass = arg1.as_str().unwrap_or("");
         {
           let mut st = self.inner.lock().await;
@@ -2801,14 +2803,14 @@ impl AppManager {
         let res = push_encrypted_webdav(&cfg, &payload, pass).await?;
         {
           let mut st = self.inner.lock().await;
-          st.notice = Some(format!("已加密上传 {} 个账号至 WebDAV", res.account_count));
+          st.notice = Some(format!("{} akun diunggah terenkripsi ke WebDAV", res.account_count));
         }
         self.emit_snapshot(app).await;
         Ok(serde_json::to_value(res).unwrap())
       }
 
       "pullWebDav" => {
-        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "WebDAV 配置无效")?;
+        let cfg: WebDavConfig = serde_json::from_value(arg0).map_err(|_| "Konfigurasi WebDAV tidak valid")?;
         let pass = arg1.as_str().unwrap_or("");
         {
           let mut st = self.inner.lock().await;
@@ -2821,7 +2823,7 @@ impl AppManager {
         Ok(json!({ "snapshot": snap, "summary": summary }))
       }
 
-      _ => Err(format!("未知方法: {method}")),
+      _ => Err(format!("Metode tidak dikenal: {method}")),
     }
   }
 
@@ -2995,7 +2997,7 @@ impl AppManager {
       ));
     }
     if usable.is_empty() {
-      return Err(format!("渠道「{channel}」下暂无可用成员"));
+      return Err(format!("Belum ada anggota tersedia di kanal “{channel}”"));
     }
     let sticky_k = format!("{}:{channel}", group.id);
     if let Some(sk) = st.sticky_channel_account.get(&sticky_k) {
@@ -3016,15 +3018,15 @@ impl AppManager {
     auto_channels: Option<Vec<String>>,
   ) -> Result<ManagerSnapshot, String> {
     if content.is_empty() {
-      return Err("发送内容不能为空".into());
+      return Err("Isi kiriman tidak boleh kosong".into());
     }
     let (workflow_mode, jobs) = {
       let mut st = self.inner.lock().await;
-      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("未找到群聊")?;
+      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("Grup tidak ditemukan")?;
       let g_clone = st.store.group_chats[g_idx].clone();
       let eligible = Self::eligible_members_locked(&st, &g_clone);
       if eligible.is_empty() {
-        return Err("当前群聊没有可用的在线成员".into());
+        return Err("Grup saat ini tidak memiliki anggota online yang tersedia".into());
       }
       let parsed = parse_at_mentions(&content, &eligible);
       let mut dispatch_list: Vec<(EligibleMember, Option<String>)> = Vec::new();
@@ -3062,7 +3064,7 @@ impl AppManager {
         id: uuid::Uuid::new_v4().to_string(),
         role: "user".into(),
         sender: None,
-        sender_name: "我".into(),
+        sender_name: "Saya".into(),
         content: content.clone(),
         created_at_ms: ts,
         status: "done".into(),
@@ -3077,9 +3079,9 @@ impl AppManager {
       let mut jobs: Vec<(EligibleMember, String, Option<String>)> = Vec::new();
       for (idx, (m, auto_ch)) in dispatch_list.into_iter().enumerate() {
         let stage = if g_clone.workflow_mode == "review" && total >= 2 {
-          if idx == 0 { Some("方案初稿".into()) }
-          else if idx == total - 1 && total >= 3 { Some("综合定稿".into()) }
-          else { Some("交叉评审".into()) }
+          if idx == 0 { Some("Draf awal".into()) }
+          else if idx == total - 1 && total >= 3 { Some("Final gabungan".into()) }
+          else { Some("Tinjauan silang".into()) }
         } else {
           None
         };
@@ -3134,13 +3136,13 @@ impl AppManager {
   ) -> Result<ManagerSnapshot, String> {
     let (member, raw_content, auto_ch) = {
       let mut st = self.inner.lock().await;
-      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("未找到群聊")?;
+      let g_idx = st.store.group_chats.iter().position(|g| g.id == group_id).ok_or("Grup tidak ditemukan")?;
       let m_idx = st.store.group_chats[g_idx]
         .messages
         .iter()
         .position(|m| m.id == message_id && m.role == "assistant")
-        .ok_or("未找到可重试消息")?;
-      let sender = st.store.group_chats[g_idx].messages[m_idx].sender.clone().ok_or("缺少发送者")?;
+        .ok_or("Pesan untuk dicoba lagi tidak ditemukan")?;
+      let sender = st.store.group_chats[g_idx].messages[m_idx].sender.clone().ok_or("Pengirim hilang")?;
       let alias = st.store.group_chats[g_idx].messages[m_idx].sender_name.clone();
       let auto_ch = st.store.group_chats[g_idx].messages[m_idx].auto_routed_channel.clone();
       let user_content = st.store.group_chats[g_idx].messages[..m_idx]
@@ -3150,7 +3152,7 @@ impl AppManager {
         .map(|m| m.content.clone())
         .unwrap_or_default();
       if user_content.is_empty() {
-        return Err("缺少原始提问".into());
+        return Err("Pertanyaan asli hilang".into());
       }
       st.store.group_chats[g_idx].messages[m_idx].status = "queued".into();
       st.store.group_chats[g_idx].messages[m_idx].content.clear();
@@ -3218,7 +3220,7 @@ impl AppManager {
       .await
     else {
       for rest in jobs.iter().skip(1) {
-        self.update_msg(app, group_id, &rest.1, Some("error"), None, Some(Some("初稿失败，评审已跳过".into())), true).await;
+        self.update_msg(app, group_id, &rest.1, Some("error"), None, Some(Some("Draf gagal, tinjauan dilewati".into())), true).await;
       }
       return;
     };
@@ -3376,7 +3378,7 @@ impl AppManager {
 
     if member.key.kind == "api" || member.key.kind == "cli" {
       let Some(ext) = ext_agent else {
-        self.update_msg(app, group_id, msg_id, Some("error"), None, Some(Some("外部成员已被删除".into())), true).await;
+        self.update_msg(app, group_id, msg_id, Some("error"), None, Some(Some("Anggota eksternal telah dihapus".into())), true).await;
         return None;
       };
       let res = if ext.kind == "openai_api" {
@@ -3435,7 +3437,7 @@ impl AppManager {
     if send_obj.get("ok").and_then(|b| b.as_bool()) != Some(true) {
       let st = send_obj.get("status").and_then(|s| s.as_str()).unwrap_or("error");
       let final_st = if st == "needs_auth" || st == "logged_out" { "needs_auth" } else { "error" };
-      let err = send_obj.get("error").and_then(|s| s.as_str()).unwrap_or("发送失败").to_string();
+      let err = send_obj.get("error").and_then(|s| s.as_str()).unwrap_or("Kirim gagal").to_string();
       self.update_msg(app, group_id, msg_id, Some(final_st), None, Some(Some(err)), true).await;
       return None;
     }
@@ -3471,7 +3473,7 @@ impl AppManager {
         return Some(final_txt);
       } else {
         let final_st = if state == "needs_auth" { "needs_auth" } else { "error" };
-        let err = p.get("error").and_then(|s| s.as_str()).unwrap_or("回复异常").to_string();
+        let err = p.get("error").and_then(|s| s.as_str()).unwrap_or("Balasan tidak normal").to_string();
         self.update_msg(app, group_id, msg_id, Some(final_st), Some(last_real), Some(Some(err)), true).await;
         return None;
       }
@@ -3480,7 +3482,7 @@ impl AppManager {
       self.update_msg(app, group_id, msg_id, Some("done"), Some(last_real.clone()), Some(None), true).await;
       return Some(last_real);
     }
-    self.update_msg(app, group_id, msg_id, Some("error"), Some(String::new()), Some(Some("等待回复超时".into())), true).await;
+    self.update_msg(app, group_id, msg_id, Some("error"), Some(String::new()), Some(Some("Menunggu balasan timeout".into())), true).await;
     None
   }
 
@@ -3587,7 +3589,7 @@ impl AppManager {
       }
 
       "relay.getChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
         for _ in 0..24 {
           let ready = self.inner.lock().await.warm_pool.get(acc_id).map(|e| e.ready).unwrap_or(false);
@@ -3596,7 +3598,7 @@ impl AppManager {
           }
           tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Tampilan akun tidak tersedia")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let mut obj = json!({});
         for attempt in 0..6 {
@@ -3633,9 +3635,9 @@ impl AppManager {
       }
 
       "relay.loadEarlierChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Tampilan akun tidak tersedia")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let _ = Self::eval_json(&wv, muse_scripts::RELAY_SCROLL_EARLIER_JS).await;
         tokio::time::sleep(Duration::from_millis(700)).await;
@@ -3662,13 +3664,13 @@ impl AppManager {
       }
 
       "relay.sendChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let text = params.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
         if text.is_empty() {
-          return Err("消息内容不能为空".into());
+          return Err("Isi pesan tidak boleh kosong".into());
         }
         let label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Tampilan akun tidak tersedia")?;
         let _ = wv.eval(muse_scripts::WAKE_GROUP_WEBVIEW_JS);
         let overrides = self.inner.lock().await.store.site_adapter_overrides.clone();
         let host = wv.url().ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_else(|| "muse.ai".into());
@@ -3676,7 +3678,7 @@ impl AppManager {
         let job_id = format!("relay_{}", &uuid::Uuid::new_v4().to_string()[..8]);
         let send_js = muse_scripts::build_group_send_js(&adapter, &job_id, text);
         let mut ok_sent = false;
-        let mut last_err = "发送失败，请确认账号已登录且页面加载完成".to_string();
+        let mut last_err = "Kirim gagal, pastikan akun sudah login dan halaman selesai dimuat".to_string();
         for attempt in 0..8 {
           if let Some(v) = Self::eval_json(&wv, &send_js).await {
             if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
@@ -3706,7 +3708,7 @@ impl AppManager {
       }
 
       "relay.newChat" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
         if let Some(wv) = app.get_webview(&label) {
           let _ = wv.navigate(Url::parse("https://muse.ai/").unwrap());
@@ -3715,9 +3717,9 @@ impl AppManager {
       }
 
       "relay.listThreads" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&label).ok_or("Tampilan akun tidak tersedia")?;
         let mut obj = Self::eval_json(&wv, muse_scripts::RELAY_LIST_THREADS_JS)
           .await
           .unwrap_or_else(|| json!({}));
@@ -3757,9 +3759,9 @@ impl AppManager {
       }
 
       "relay.listSpaces" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Tampilan akun tidak tersedia")?;
         let mut obj = Self::eval_json(&wv, muse_scripts::RELAY_LIST_THREADS_JS)
           .await
           .unwrap_or_else(|| json!({}));
@@ -3795,7 +3797,7 @@ impl AppManager {
         let url_str = wv.url().ok().map(|u| u.to_string()).unwrap_or_else(|| "https://muse.ai/".into());
         Ok(json!({
           "accountId": acc_id,
-          "title": obj.get("title").and_then(|v| v.as_str()).unwrap_or("空间"),
+          "title": obj.get("title").and_then(|v| v.as_str()).unwrap_or("Ruang"),
           "url": obj.get("url").and_then(|v| v.as_str()).unwrap_or(&url_str),
           "spaces": obj.get("spaces").cloned().unwrap_or_else(|| json!([])),
           "items": view_obj.get("items").cloned().unwrap_or_else(|| json!([])),
@@ -3808,11 +3810,11 @@ impl AppManager {
       }
 
       "relay.openSpace" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let href = params.get("href").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let label_txt = params.get("label").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Tampilan akun tidak tersedia")?;
         if href.is_some() || label_txt.is_some() {
           let click_js = muse_scripts::build_relay_click_item_js(href, label_txt);
           let mut ok_click = Self::eval_json(&wv, &click_js)
@@ -3870,7 +3872,7 @@ impl AppManager {
         let url_str = wv.url().ok().map(|u| u.to_string()).unwrap_or_else(|| "https://muse.ai/".into());
         let title_str = label_txt
           .or_else(|| view_obj.get("title").and_then(|v| v.as_str()))
-          .unwrap_or("空间");
+          .unwrap_or("Ruang");
         let summary_str = html_obj
           .get("summaryText")
           .and_then(|v| v.as_str())
@@ -3907,10 +3909,10 @@ impl AppManager {
       }
 
       "relay.interactSpace" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let action = params.get("action").and_then(|v| v.as_str()).unwrap_or("refresh").to_lowercase();
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Tampilan akun tidak tersedia")?;
         let crop = params.get("cropRect");
         let cx = crop.and_then(|c| c.get("x")).and_then(|v| v.as_f64()).unwrap_or(0.0);
         let cy = crop.and_then(|c| c.get("y")).and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -3951,7 +3953,7 @@ impl AppManager {
           .and_then(|v| v.as_str())
           .filter(|s| !s.trim().is_empty())
           .or_else(|| view_obj.get("title").and_then(|v| v.as_str()))
-          .unwrap_or("空间");
+          .unwrap_or("Ruang");
         let summary_str = html_obj
           .get("summaryText")
           .and_then(|v| v.as_str())
@@ -3988,11 +3990,11 @@ impl AppManager {
       }
 
       "relay.selectThread" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let href = params.get("href").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let label_txt = params.get("label").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Tampilan akun tidak tersedia")?;
         let prev_url = wv.url().ok().map(|u| u.to_string()).unwrap_or_default();
         let click_js = muse_scripts::build_relay_click_item_js(href, label_txt);
         let mut ok_click = Self::eval_json(&wv, &click_js)
@@ -4045,7 +4047,7 @@ impl AppManager {
       }
 
       "relay.navigateSection" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let section = params.get("section").and_then(|v| v.as_str()).unwrap_or("spaces").to_lowercase();
         let custom_url = params.get("url").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
         let click_label = params.get("clickLabel").and_then(|v| v.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty());
@@ -4063,7 +4065,7 @@ impl AppManager {
         }
 
         let wv_label = self.ensure_account_view(app, acc_id, false).await?;
-        let wv = app.get_webview(&wv_label).ok_or("账号视图不可用")?;
+        let wv = app.get_webview(&wv_label).ok_or("Tampilan akun tidak tersedia")?;
         let cur_url = wv.url().ok().map(|u| u.to_string()).unwrap_or_default();
         match section.as_str() {
           "reload" => {
@@ -4137,7 +4139,7 @@ impl AppManager {
       }
 
       "relay.approvePending" => {
-        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("缺少 accountId")?;
+        let acc_id = params.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?;
         let label = self
           .inner
           .lock()
@@ -4145,8 +4147,8 @@ impl AppManager {
           .warm_pool
           .get(acc_id)
           .map(|e| e.webview_label.clone())
-          .ok_or("该账号尚未预热")?;
-        let wv = app.get_webview(&label).ok_or("账号视图不可用")?;
+          .ok_or("Akun ini belum dipanaskan")?;
+        let wv = app.get_webview(&label).ok_or("Tampilan akun tidak tersedia")?;
         let obj = Self::eval_json(&wv, muse_scripts::RELAY_APPROVE_PENDING_JS)
           .await
           .unwrap_or_else(|| json!({ "ok": true, "approved": false }));
@@ -4179,7 +4181,7 @@ impl AppManager {
           });
           cands.into_iter().next().or_else(|| st.store.accounts.first().cloned())
         }
-        .ok_or("暂无可用账号")?;
+        .ok_or("Belum ada akun tersedia")?;
 
         if handoff {
           if let Some(src_id) = current_id {
@@ -4192,14 +4194,14 @@ impl AppManager {
                     let tail: Vec<String> = arr[start..]
                       .iter()
                       .map(|m| {
-                        let role = if m.get("role").and_then(|v| v.as_str()) == Some("user") { "用户" } else { "Muse" };
+                        let role = if m.get("role").and_then(|v| v.as_str()) == Some("user") { "Pengguna" } else { "Muse" };
                         let txt: String = m.get("content").and_then(|v| v.as_str()).unwrap_or("").chars().take(600).collect();
                         format!("[{role}] {txt}")
                       })
                       .collect();
                     if !tail.is_empty() {
                       let prompt = format!(
-                        "以下是我在上一个账号刚聊到一半的对话背景，请直接衔接继续：\n\n{}\n\n请先确认已理解上下文，准备继续下一步。",
+                        "Berikut latar chat yang baru separuh jalan di akun sebelumnya, lanjutkan langsung:\n\n{}\n\nKonfirmasi dulu konteks dipahami, siap lanjut langkah berikutnya.",
                         tail.join("\n")
                       );
                       if let Ok(dest_lbl) = self.ensure_account_view(app, &best.id, false).await {
@@ -4221,9 +4223,9 @@ impl AppManager {
       }
 
       "relay.getGroup" => {
-        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?;
+        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("groupId hilang")?;
         let st = self.inner.lock().await;
-        let g = st.store.group_chats.iter().find(|x| x.id == gid).ok_or("群聊不存在")?;
+        let g = st.store.group_chats.iter().find(|x| x.id == gid).ok_or("Grup tidak ditemukan")?;
         let members: Vec<Value> = g
           .members
           .iter()
@@ -4263,10 +4265,10 @@ impl AppManager {
       }
 
       "relay.sendGroup" => {
-        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("缺少 groupId")?;
+        let gid = params.get("groupId").and_then(|v| v.as_str()).ok_or("groupId hilang")?;
         let text = params.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
         if text.is_empty() {
-          return Err("消息内容不能为空".into());
+          return Err("Isi pesan tidak boleh kosong".into());
         }
         let payload = json!({ "groupId": gid, "content": text });
         let _ = Box::pin(self.dispatch(app, "sendGroupMessage", vec![payload])).await?;
@@ -4281,7 +4283,7 @@ impl AppManager {
         Ok(json!({ "ok": true }))
       }
 
-      _ => Err(format!("未知 Relay 指令：{method}")),
+      _ => Err(format!("Perintah Relay tidak dikenal: {method}")),
     }
   }
 }
