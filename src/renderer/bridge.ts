@@ -28,6 +28,17 @@ export interface VpnGateServer {
   score: number;
   uptimeMs: number | null;
   sessions: number | null;
+  protocol: string;
+  port: number | null;
+}
+
+export interface VpnConnStatus {
+  state: "connected" | "disconnected";
+  label: string;
+  message: string;
+  openvpnFound: boolean;
+  openvpnDownloadUrl: string;
+  errorCode?: string;
 }
 
 export interface VpnGateListResult {
@@ -98,6 +109,16 @@ export interface MuseDesktopApi {
   toggleVpnKanada: () => Promise<ManagerSnapshot>;
   listVpnGateServers: (country: "CA" | "HK") => Promise<VpnGateListResult>;
   downloadVpnConfig: (country: "CA" | "HK", ip: string) => Promise<VpnGateDownloadResult>;
+  downloadVpnBookCanada: () => Promise<VpnGateDownloadResult>;
+  connectVpn: (payload: {
+    source: "vpnbook" | "vpngate";
+    country?: "CA" | "HK";
+    ip?: string;
+    username: string;
+    password: string;
+  }) => Promise<VpnConnStatus>;
+  disconnectVpn: () => Promise<VpnConnStatus>;
+  vpnStatus: () => Promise<VpnConnStatus>;
   reloadActiveMuse: () => Promise<void>;
   navigateActiveMuse: (action: "back" | "forward" | "home") => Promise<void>;
   copyActiveMuseUrl: () => Promise<{ url: string }>;
@@ -294,6 +315,10 @@ export function createNativeMuseApi(): MuseDesktopApi {
     toggleVpnKanada: () => invoke("toggleVpnKanada"),
     listVpnGateServers: (country) => invoke("listVpnGateServers", { country }),
     downloadVpnConfig: (country, ip) => invoke("downloadVpnConfig", { country, ip }),
+    downloadVpnBookCanada: () => invoke("downloadVpnBookCanada"),
+    connectVpn: (payload) => invoke("connectVpn", payload),
+    disconnectVpn: () => invoke("disconnectVpn"),
+    vpnStatus: () => invoke("vpnStatus"),
     reloadActiveMuse: () => invoke("reloadActiveMuse"),
     navigateActiveMuse: (action) => invoke("navigateActiveMuse", action),
     copyActiveMuseUrl: () => invoke("copyActiveMuseUrl"),
