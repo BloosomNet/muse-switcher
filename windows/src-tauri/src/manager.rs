@@ -22,7 +22,6 @@ use crate::models::{
 };
 use crate::muse_scripts;
 use crate::vpn;
-use crate::vpngate;
 use crate::updater::{download_and_launch_windows_installer, fetch_latest_github_release};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -1612,53 +1611,6 @@ impl AppManager {
         Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap())
       }
 
-      "listVpnGateServers" => {
-        let country = arg0
-          .get("country")
-          .and_then(|v| v.as_str())
-          .or_else(|| arg0.as_str())
-          .unwrap_or("CA");
-        vpngate::list_servers(country).await
-      }
-
-      "downloadVpnConfig" => {
-        let country = arg0.get("country").and_then(|v| v.as_str()).unwrap_or("CA");
-        let ip = arg0
-          .get("ip")
-          .and_then(|v| v.as_str())
-          .or_else(|| arg0.get("hostname").and_then(|v| v.as_str()))
-          .unwrap_or("");
-        vpngate::download_config(country, ip).await
-      }
-
-      "downloadVpnBookCanada" => vpngate::download_vpnbook("CA").await,
-
-      "downloadVpnBook" => {
-        let country = arg0.get("country").and_then(|v| v.as_str()).unwrap_or("CA");
-        vpngate::download_vpnbook(country).await
-      }
-
-      "connectVpn" => {
-        let data_dir = {
-          let st = self.inner.lock().await;
-          st.user_data_dir.clone()
-        };
-        let get = |k: &str| arg0.get(k).and_then(|v| v.as_str()).unwrap_or("");
-        vpngate::connect_vpn(
-          &data_dir,
-          get("source"),
-          get("country"),
-          get("ip"),
-          get("username"),
-          get("password"),
-        )
-        .await
-      }
-
-      "disconnectVpn" => vpngate::disconnect_vpn().await,
-
-      "vpnStatus" => Ok(vpngate::vpn_status()),
-
       "testProxy" => {
         let raw = arg0.as_str().unwrap_or("");
         let res = test_proxy_connection(raw).await;
@@ -2772,6 +2724,116 @@ impl AppManager {
         Ok(json!({ "savedPath": Value::Null, "accountCount": env.summary.account_count, "cookieAccountCount": env.summary.cookie_account_count }))
       }
 
+      // Ekspor sesi akun terpilih (untuk HP) ke satu file .musebackup
+      // terenkripsi format yang sama dengan cadangan biasa, tetapi
+      // accountCookies benar-benar diisi dari profil WebView2 tiap akun
+      // (termasuk cookie HttpOnly). Argumen: { passphrase, accountIds }.
+      "exportAllSessions" => {
+        let pass = arg0
+          .get("passphrase")
+          .and_then(|v| v.as_str())
+          .or_else(|| arg0.as_str())
+          .unwrap_or("")
+          .to_string();
+        if pass.chars().count() < 8 {
+          return Err("Kata sandi ekspor akun untuk HP minimal 8 karakter".to_string());
+        }
+        let requested_ids: Vec<String> = arg0
+          .get("accountIds")
+          .or_else(|| arg1.as_array().map(|_| &arg1))
+          .and_then(|v| v.as_array())
+          .map(|arr| {
+            arr.iter()
+              .filter_map(|v| v.as_str().map(|s| s.to_string()))
+              .collect()
+          })
+          .unwrap_or_default();
+        if requested_ids.is_empty() {
+          return Err(
+            "Tidak ada akun terpilih. Centang minimal satu akun, atau tekan Pilih Semua."
+              .to_string(),
+          );
+        }
+        let selected: Vec<MuseAccountRecord> = {
+          let st = self.inner.lock().await;
+          let wanted: HashSet<&str> = requested_ids.iter().map(|s| s.as_str()).collect();
+          st.store
+            .accounts
+            .iter()
+            .filter(|a| wanted.contains(a.id.as_str()))
+            .cloned()
+            .collect()
+        };
+        if selected.is_empty() {
+          return Err("Akun terpilih tidak ditemukan. Muat ulang daftar akun lalu coba lagi.".to_string());
+        }
+
+        // Ambil cookie tiap akun dari webview profilnya sendiri, satu per
+        // satu di latar (foreground=false) supaya akun aktif dan tampilan
+        // tidak berubah. Akun yang gagal/kosong dicatat namanya, tidak
+        // menggagalkan ekspor akun lain. Nilai cookie tidak pernah
+        // masuk log, notice, atau hasil dispatch.
+        let mut account_cookies: HashMap<String, Vec<CookieSpec>> = HashMap::new();
+        let mut no_cookie_names: Vec<String> = Vec::new();
+        for acc in &selected {
+          let cookies = match self.collect_account_cookies(app, &acc.id).await {
+            Ok(list) => list,
+            Err(_) => Vec::new(),
+          };
+          if cookies.is_empty() {
+            no_cookie_names.push(acc.alias.clone());
+          }
+          account_cookies.insert(acc.id.clone(), cookies);
+        }
+        // Pulihkan tata letak tampilan seperti semula.
+        {
+          let mut st = self.inner.lock().await;
+          Self::apply_layout_locked(app, &mut st);
+        }
+
+        let payload = BackupPayload {
+          version: 1,
+          exported_at_ms: now_ms(),
+          accounts: selected,
+          account_cookies,
+          group_chats: Vec::new(),
+          external_agents: Vec::new(),
+          skills: Vec::new(),
+          plugins: Vec::new(),
+          site_adapter_overrides: Vec::new(),
+        };
+        let env = encrypt_backup_payload(&payload, &pass)?;
+        let account_count = env.summary.account_count;
+        let cookie_account_count = env.summary.cookie_account_count;
+        if let Some(path) = rfd::FileDialog::new()
+          .set_file_name("muse-switcher-semua-akun.musebackup")
+          .save_file()
+        {
+          fs::write(&path, serde_json::to_string_pretty(&env).unwrap())
+            .map_err(|e| e.to_string())?;
+          {
+            let mut st = self.inner.lock().await;
+            st.notice = Some(format!(
+              "{cookie_account_count} dari {account_count} akun diekspor terenkripsi untuk HP"
+            ));
+          }
+          self.emit_snapshot(app).await;
+          return Ok(json!({
+            "savedPath": path.to_string_lossy(),
+            "accountCount": account_count,
+            "cookieAccountCount": cookie_account_count,
+            "noCookieAccountNames": no_cookie_names
+          }));
+        }
+        self.emit_snapshot(app).await;
+        Ok(json!({
+          "savedPath": Value::Null,
+          "accountCount": account_count,
+          "cookieAccountCount": cookie_account_count,
+          "noCookieAccountNames": no_cookie_names
+        }))
+      }
+
       "importEncryptedBackup" => {
         let pass = arg0.as_str().unwrap_or("");
         if let Some(path) = rfd::FileDialog::new().pick_file() {
@@ -2922,6 +2984,108 @@ impl AppManager {
       .collect();
     cands.sort_by_key(|(_, e)| (e.tier, e.effective_used_percent));
     cands.first().map(|(a, _)| a.id.clone())
+  }
+
+  /// Petakan cookie dari webview (crate `cookie` via Tauri) ke CookieSpec
+  /// format cadangan. Hanya domain Muse/Meta/Facebook yang lolos.
+  fn cookie_spec_from_webview(c: &tauri::webview::Cookie) -> Option<CookieSpec> {
+    let domain = c.domain()?.trim().to_string();
+    if c.name().trim().is_empty() || !is_muse_allowed_cookie_domain(&domain) {
+      return None;
+    }
+    let expiration_date = c
+      .expires_datetime()
+      .map(|t| t.unix_timestamp() as f64)
+      .or_else(|| {
+        c.max_age()
+          .map(|d| (now_ms() / 1000 + d.whole_seconds()) as f64)
+      });
+    Some(CookieSpec {
+      name: c.name().to_string(),
+      value: c.value().to_string(),
+      // Crate cookie membuang titik di depan domain, jadi host-only
+      // tidak bisa dibedakan dari cookie domain; kosongkan (None)
+      // daripada menebak salah.
+      host_only: None,
+      domain,
+      path: c
+        .path()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "/".to_string()),
+      secure: c.secure().unwrap_or(false),
+      http_only: c.http_only().unwrap_or(false),
+      same_site: c.same_site().map(|s| format!("{s:?}")),
+      session: Some(expiration_date.is_none()),
+      expiration_date,
+    })
+  }
+
+  /// Ambil semua cookie sesi satu akun dari webview profilnya (dibuat
+  /// tersembunyi bila belum ada). `cookies()` dipanggil di thread
+  /// terpisah (spawn_blocking) karena di Windows pemanggilan sinkron
+  /// dari command/event handler bisa deadlock. Webview yang baru dibuat
+  /// diberi kesempatan memuat profilnya: coba lagi sebentar selama
+  /// hasilnya masih kosong dan halamannya belum selesai dimuat.
+  async fn collect_account_cookies(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    account_id: &str,
+  ) -> Result<Vec<CookieSpec>, String> {
+    let label = self.ensure_account_view(app, account_id, false).await?;
+    let mut last_err: Option<String> = None;
+    for attempt in 0..7 {
+      if attempt > 0 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+      }
+      let Some(wv) = app.get_webview(&label) else {
+        return Err("Tampilan akun tidak ditemukan".to_string());
+      };
+      let fetched = tokio::task::spawn_blocking(move || wv.cookies()).await;
+      match fetched {
+        Ok(Ok(raw_cookies)) => {
+          let mut by_key: HashMap<(String, String, String), CookieSpec> = HashMap::new();
+          for c in &raw_cookies {
+            if let Some(spec) = Self::cookie_spec_from_webview(c) {
+              by_key.insert(
+                (spec.name.clone(), spec.domain.clone(), spec.path.clone()),
+                spec,
+              );
+            }
+          }
+          let mut list: Vec<CookieSpec> = by_key.into_values().collect();
+          list.sort_by(|a, b| {
+            a.domain
+              .cmp(&b.domain)
+              .then_with(|| a.name.cmp(&b.name))
+              .then_with(|| a.path.cmp(&b.path))
+          });
+          if !list.is_empty() {
+            return Ok(list);
+          }
+          let ready = {
+            let st = self.inner.lock().await;
+            st.warm_pool
+              .get(account_id)
+              .map(|e| e.ready)
+              .unwrap_or(true)
+          };
+          if ready && attempt >= 2 {
+            return Ok(list);
+          }
+        }
+        Ok(Err(e)) => {
+          last_err = Some(e.to_string());
+        }
+        Err(e) => {
+          last_err = Some(e.to_string());
+        }
+      }
+    }
+    match last_err {
+      Some(e) => Err(e),
+      None => Ok(Vec::new()),
+    }
   }
 
   async fn build_backup_payload(&self) -> BackupPayload {
