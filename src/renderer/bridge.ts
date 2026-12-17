@@ -17,46 +17,6 @@ import type {
   WebDavTestResult,
 } from "../shared/types";
 
-
-export interface VpnGateServer {
-  hostname: string;
-  ip: string;
-  country: string;
-  countryCode: string;
-  pingMs: number | null;
-  speedMbps: number;
-  score: number;
-  uptimeMs: number | null;
-  sessions: number | null;
-  protocol: string;
-  port: number | null;
-}
-
-export interface VpnConnStatus {
-  state: "connected" | "disconnected";
-  label: string;
-  message: string;
-  openvpnFound: boolean;
-  openvpnDownloadUrl: string;
-  errorCode?: string;
-}
-
-export interface VpnGateListResult {
-  country: string;
-  countryLabel: string;
-  servers: VpnGateServer[];
-  message: string;
-}
-
-export interface VpnGateDownloadResult {
-  path: string;
-  filename: string;
-  hostname: string;
-  ip: string;
-  countryLabel: string;
-  message: string;
-}
-
 export interface MuseDesktopApi {
   getSnapshot: () => Promise<ManagerSnapshot>;
   onSnapshot: (cb: (snap: ManagerSnapshot) => void) => () => void;
@@ -107,19 +67,6 @@ export interface MuseDesktopApi {
   ) => Promise<{ count: number; format: string }>;
   testProxy: (proxyUrl: string) => Promise<ProxyTestResult>;
   toggleVpnKanada: () => Promise<ManagerSnapshot>;
-  listVpnGateServers: (country: "CA" | "US" | "HK") => Promise<VpnGateListResult>;
-  downloadVpnConfig: (country: "CA" | "US" | "HK", ip: string) => Promise<VpnGateDownloadResult>;
-  downloadVpnBookCanada: () => Promise<VpnGateDownloadResult>;
-  downloadVpnBook: (country: "CA" | "US") => Promise<VpnGateDownloadResult>;
-  connectVpn: (payload: {
-    source: "vpnbook" | "vpngate";
-    country?: "CA" | "US" | "HK";
-    ip?: string;
-    username: string;
-    password: string;
-  }) => Promise<VpnConnStatus>;
-  disconnectVpn: () => Promise<VpnConnStatus>;
-  vpnStatus: () => Promise<VpnConnStatus>;
   reloadActiveMuse: () => Promise<void>;
   navigateActiveMuse: (action: "back" | "forward" | "home") => Promise<void>;
   copyActiveMuseUrl: () => Promise<{ url: string }>;
@@ -221,6 +168,15 @@ export interface MuseDesktopApi {
   exportEncryptedBackup: (
     passphrase: string
   ) => Promise<{ savedPath: string | null; accountCount: number; cookieAccountCount: number }>;
+  exportAllSessions: (
+    passphrase: string,
+    accountIds: string[]
+  ) => Promise<{
+    savedPath: string | null;
+    accountCount: number;
+    cookieAccountCount: number;
+    noCookieAccountNames: string[];
+  }>;
   importEncryptedBackup: (
     passphrase: string
   ) => Promise<{ snapshot: ManagerSnapshot; summary: SyncImportSummary | null }>;
@@ -314,13 +270,6 @@ export function createNativeMuseApi(): MuseDesktopApi {
     copyAccountCookies: (accountId, format) => invoke("copyAccountCookies", accountId, format),
     testProxy: (proxyUrl) => invoke("testProxy", proxyUrl),
     toggleVpnKanada: () => invoke("toggleVpnKanada"),
-    listVpnGateServers: (country) => invoke("listVpnGateServers", { country }),
-    downloadVpnConfig: (country, ip) => invoke("downloadVpnConfig", { country, ip }),
-    downloadVpnBookCanada: () => invoke("downloadVpnBookCanada"),
-    downloadVpnBook: (country) => invoke("downloadVpnBook", { country }),
-    connectVpn: (payload) => invoke("connectVpn", payload),
-    disconnectVpn: () => invoke("disconnectVpn"),
-    vpnStatus: () => invoke("vpnStatus"),
     reloadActiveMuse: () => invoke("reloadActiveMuse"),
     navigateActiveMuse: (action) => invoke("navigateActiveMuse", action),
     copyActiveMuseUrl: () => invoke("copyActiveMuseUrl"),
@@ -379,6 +328,8 @@ export function createNativeMuseApi(): MuseDesktopApi {
     updateSettings: (patch) => invoke("updateSettings", patch),
 
     exportEncryptedBackup: (passphrase) => invoke("exportEncryptedBackup", passphrase),
+    exportAllSessions: (passphrase, accountIds) =>
+      invoke("exportAllSessions", { passphrase, accountIds }),
     importEncryptedBackup: (passphrase) => invoke("importEncryptedBackup", passphrase),
     importLegacyChromeExport: () => invoke("importLegacyChromeExport"),
     testWebDav: (cfg) => invoke("testWebDav", cfg),
