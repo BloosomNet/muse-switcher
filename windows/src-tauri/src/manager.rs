@@ -1631,6 +1631,29 @@ impl AppManager {
         vpngate::download_config(country, ip).await
       }
 
+      "downloadVpnBookCanada" => vpngate::download_vpnbook_canada().await,
+
+      "connectVpn" => {
+        let data_dir = {
+          let st = self.inner.lock().await;
+          st.user_data_dir.clone()
+        };
+        let get = |k: &str| arg0.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        vpngate::connect_vpn(
+          &data_dir,
+          get("source"),
+          get("country"),
+          get("ip"),
+          get("username"),
+          get("password"),
+        )
+        .await
+      }
+
+      "disconnectVpn" => vpngate::disconnect_vpn().await,
+
+      "vpnStatus" => Ok(vpngate::vpn_status()),
+
       "testProxy" => {
         let raw = arg0.as_str().unwrap_or("");
         let res = test_proxy_connection(raw).await;
