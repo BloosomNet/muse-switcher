@@ -17,7 +17,7 @@ import type {
   SharedCapabilityItem,
   SkillScope,
 } from "../shared/types";
-import type { MuseDesktopApi } from "./bridge";
+import type { MuseDesktopApi, VpnGateServer } from "./bridge";
 import { createNativeMuseApi } from "./bridge";
 import {
   buildAuditCapabilitiesPrompt,
@@ -323,6 +323,14 @@ type ModalState =
     }
   | {
       kind: "downloads";
+    }
+  | {
+      kind: "vpn_gate";
+      country: "CA" | "HK";
+      loading: boolean;
+      servers: VpnGateServer[];
+      message: string;
+      downloadingIp: string;
     }
   | {
       kind: "tasks";
@@ -767,6 +775,7 @@ function renderTopBar(): string {
             : "Nyalakan VPN Kanada, akun berproxy socks5://127.0.0.1:11080 langsung jalan";
           return `<button class="update-pill ${vpn?.running ? "vpn-on" : ""}" id="btn-toggle-vpn-kanada" data-no-drag="1" title="${title}">${label}</button>`;
         })()}
+        <button class="update-pill" id="btn-open-vpn-gate" data-no-drag="1" title="Cari config .ovpn gratis server Kanada dan Hong Kong dari VPNGate">VPN Gratis .ovpn</button>
         ${updateBtnHtml}
         ${snapshot.accounts.length > 1 ? `<button class="top-icon-btn ${isSplitViewActive() ? "active" : ""}" id="btn-toggle-split-view" data-no-drag="1" title="${bi(`Layar terpisah dua akun (${modKeyLabel()}⇧\\)`, `Split View (${modKeyLabel()}Shift+\\)`)}">${ICO.columns}</button>` : ""}
         <button class="top-icon-btn" id="btn-open-tasks-modal" data-no-drag="1" title="${t("tasksTitle", languagePref)}">${ICO.calendar}</button>
@@ -2295,6 +2304,66 @@ function renderModal(): string {
     `;
   }
 
+
+  if (modal.kind === "vpn_gate") {
+    const vm = modal;
+    const label = vm.country === "CA" ? "Kanada" : "Hong Kong";
+    const fmtUptime = (ms: number | null): string => {
+      if (!ms || ms <= 0) return "uptime tidak diketahui";
+      const days = Math.floor(ms / 86400000);
+      if (days >= 1) return `uptime ${days} hari`;
+      const hours = Math.floor(ms / 3600000);
+      if (hours >= 1) return `uptime ${hours} jam`;
+      return `uptime ${Math.max(1, Math.floor(ms / 60000))} menit`;
+    };
+    const rowsHtml = vm.loading
+      ? `<div class="hint-text" style="padding:20px 0;text-align:center">Mengambil daftar server ${label} dari VPNGate…</div>`
+      : vm.servers.length === 0
+        ? `<div class="hint-text" style="padding:20px 12px;text-align:center;background:var(--panel-subtle);border-radius:12px">Saat ini tidak ada server ${label} di daftar VPNGate. Daftarnya parsial dan berganti-ganti, jadi ini normal. Coba muat ulang beberapa saat lagi, atau lihat negara satunya.</div>`
+        : vm.servers
+            .map(
+              (srv) => `
+                <div class="dl-modal-item">
+                  <div class="dl-modal-item-top">
+                    <div class="dl-modal-item-info">
+                      <div class="dl-modal-item-name">${label} · ${esc(srv.ip)}</div>
+                      <div class="dl-modal-item-meta">${esc(srv.hostname)} · ping ${srv.pingMs === null ? "?" : srv.pingMs} ms · speed ${esc(srv.speedMbps)} Mbps · score ${esc(srv.score)} · ${fmtUptime(srv.uptimeMs)}${srv.sessions !== null ? ` · ${esc(srv.sessions)} sesi` : ""}</div>
+                    </div>
+                    <div class="dl-modal-item-ops">
+                      <button class="btn xs primary" data-vpngate-download="${esc(srv.ip)}" ${vm.downloadingIp ? "disabled" : ""}>${vm.downloadingIp === srv.ip ? "Mengunduh…" : "Unduh .ovpn"}</button>
+                    </div>
+                  </div>
+                </div>`
+            )
+            .join("");
+    return `
+      <div class="${modalBackdropCls}" id="modal-backdrop">
+        <div class="${modalBoxCls}" style="max-width:620px">
+          <div class="modal-head">
+            <span>VPN Gratis (Kanada &amp; Hong Kong) · config .ovpn VPNGate</span>
+            <button class="icon-op" id="btn-close-modal">${ICO.close}</button>
+          </div>
+          <div class="modal-body">
+            <div class="field-row" style="gap:8px">
+              <button class="btn sm ${vm.country === "CA" ? "primary" : ""}" id="btn-vpngate-ca" ${vm.loading ? "disabled" : ""}>Kanada</button>
+              <button class="btn sm ${vm.country === "HK" ? "primary" : ""}" id="btn-vpngate-hk" ${vm.loading ? "disabled" : ""}>Hong Kong</button>
+              <button class="btn sm" id="btn-vpngate-reload" ${vm.loading ? "disabled" : ""}>${ICO.refresh} Muat Ulang</button>
+            </div>
+            ${vm.message ? `<div class="hint-text">${esc(vm.message)}</div>` : ""}
+            <div class="dl-modal-list" style="max-height:46vh;overflow:auto">${rowsHtml}</div>
+            <div class="hint-text" style="line-height:1.6">
+              Cara pakai: unduh file .ovpn server pilihanmu, lalu buka file itu dengan aplikasi OpenVPN Connect dan tekan Connect. Username dan password-nya <strong>vpn</strong> dan <strong>vpn</strong>. Sesudah tersambung, seluruh koneksi PC lewat VPN itu, jadi aplikasi ini ikut lewat negara tersebut.
+              <br />Ini server gratis sukarelawan, lalu lintasmu lewat mesin orang lain. Pakai untuk ganti negara saja, jangan untuk perbankan atau akun yang sangat penting.
+            </div>
+          </div>
+          <div class="modal-foot">
+            <button class="btn primary" id="btn-cancel-modal">Tutup</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   if (modal.kind === "downloads") {
     const items = snapshot.downloads || [];
     const hasFinished = items.some((d) => d.status !== "downloading");
@@ -3214,6 +3283,63 @@ function bindEvents(): void {
 
   document.getElementById("btn-toggle-vpn-kanada")?.addEventListener("click", () => {
     void runAction(() => api.toggleVpnKanada());
+  });
+
+  const loadVpnGate = async (country: "CA" | "HK") => {
+    modal = { kind: "vpn_gate", country, loading: true, servers: [], message: "", downloadingIp: "" };
+    render();
+    try {
+      const res = await api.listVpnGateServers(country);
+      if (modal?.kind === "vpn_gate" && modal.country === country) {
+        modal = { kind: "vpn_gate", country, loading: false, servers: res.servers, message: res.message, downloadingIp: "" };
+        render();
+      }
+    } catch (err) {
+      if (modal?.kind === "vpn_gate" && modal.country === country) {
+        modal = {
+          kind: "vpn_gate",
+          country,
+          loading: false,
+          servers: [],
+          message: err instanceof Error ? err.message : String(err),
+          downloadingIp: "",
+        };
+        render();
+      }
+    }
+  };
+  document.getElementById("btn-open-vpn-gate")?.addEventListener("click", () => {
+    void (async () => {
+      await openModal({ kind: "vpn_gate", country: "CA", loading: true, servers: [], message: "", downloadingIp: "" });
+      await loadVpnGate("CA");
+    })();
+  });
+  document.getElementById("btn-vpngate-ca")?.addEventListener("click", () => void loadVpnGate("CA"));
+  document.getElementById("btn-vpngate-hk")?.addEventListener("click", () => void loadVpnGate("HK"));
+  document.getElementById("btn-vpngate-reload")?.addEventListener("click", () => {
+    if (modal?.kind === "vpn_gate") void loadVpnGate(modal.country);
+  });
+  document.querySelectorAll<HTMLElement>("[data-vpngate-download]").forEach((el) => {
+    el.onclick = () => {
+      const ip = el.dataset.vpngateDownload || "";
+      if (!ip || modal?.kind !== "vpn_gate") return;
+      const country = modal.country;
+      modal = { ...modal, downloadingIp: ip };
+      render();
+      void (async () => {
+        try {
+          const res = await api.downloadVpnConfig(country, ip);
+          showToast(`Config tersimpan di ${res.path}. Buka dengan OpenVPN Connect, username dan password vpn / vpn.`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : String(err), true);
+        } finally {
+          if (modal?.kind === "vpn_gate") {
+            modal = { ...modal, downloadingIp: "" };
+            render();
+          }
+        }
+      })();
+    };
   });
 
   document.getElementById("btn-toggle-theme")?.addEventListener("click", () => {
