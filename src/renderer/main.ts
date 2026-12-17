@@ -326,7 +326,7 @@ type ModalState =
     }
   | {
       kind: "vpn_gate";
-      country: "CA" | "HK";
+      country: "CA" | "US" | "HK";
       loading: boolean;
       servers: VpnGateServer[];
       message: string;
@@ -778,7 +778,7 @@ function renderTopBar(): string {
             : "Nyalakan VPN Kanada, akun berproxy socks5://127.0.0.1:11080 langsung jalan";
           return `<button class="update-pill ${vpn?.running ? "vpn-on" : ""}" id="btn-toggle-vpn-kanada" data-no-drag="1" title="${title}">${label}</button>`;
         })()}
-        <button class="update-pill" id="btn-open-vpn-gate" data-no-drag="1" title="Cari config .ovpn gratis server Kanada dan Hong Kong dari VPNGate">VPN Gratis .ovpn</button>
+        <button class="update-pill" id="btn-open-vpn-gate" data-no-drag="1" title="Cari config .ovpn gratis server Kanada, Amerika, dan Hong Kong dari VPNGate">VPN Gratis .ovpn</button>
         ${updateBtnHtml}
         ${snapshot.accounts.length > 1 ? `<button class="top-icon-btn ${isSplitViewActive() ? "active" : ""}" id="btn-toggle-split-view" data-no-drag="1" title="${bi(`Layar terpisah dua akun (${modKeyLabel()}⇧\\)`, `Split View (${modKeyLabel()}Shift+\\)`)}">${ICO.columns}</button>` : ""}
         <button class="top-icon-btn" id="btn-open-tasks-modal" data-no-drag="1" title="${t("tasksTitle", languagePref)}">${ICO.calendar}</button>
@@ -2310,7 +2310,7 @@ function renderModal(): string {
 
   if (modal.kind === "vpn_gate") {
     const vm = modal;
-    const label = vm.country === "CA" ? "Kanada" : "Hong Kong";
+    const label = vm.country === "CA" ? "Kanada" : vm.country === "US" ? "Amerika Serikat" : "Hong Kong";
     const fmtUptime = (ms: number | null): string => {
       if (!ms || ms <= 0) return "uptime tidak diketahui";
       const days = Math.floor(ms / 86400000);
@@ -2328,11 +2328,11 @@ function renderModal(): string {
         </div>`
       : "";
     const vpnbookHtml =
-      vm.country === "CA"
+      vm.country !== "HK"
         ? `<div class="dl-modal-item">
             <div class="dl-modal-item-top">
               <div class="dl-modal-item-info">
-                <div class="dl-modal-item-name">VPNBook Kanada · TCP 443</div>
+                <div class="dl-modal-item-name">VPNBook ${label} · TCP 443</div>
                 <div class="dl-modal-item-meta">Gratis dan selalu ada, tidak ikut daftar VPNGate yang berganti-ganti. Username <strong>vpnbook</strong>, password terkini lihat di vpnbook.com, berganti tiap 1 sampai 2 minggu.</div>
                 <input class="input" id="vpnbook-password" type="password" placeholder="Password VPNBook terkini" value="${esc(vm.vpnbookPassword)}" style="margin-top:8px" />
               </div>
@@ -2346,7 +2346,7 @@ function renderModal(): string {
     const rowsHtml = vm.loading
       ? `<div class="hint-text" style="padding:20px 0;text-align:center">Mengambil daftar server TCP ${label} dari VPNGate…</div>`
       : vm.servers.length === 0
-        ? `<div class="hint-text" style="padding:20px 12px;text-align:center;background:var(--panel-subtle);border-radius:12px">Saat ini tidak ada server TCP ${label} di daftar VPNGate. Daftarnya parsial dan berganti-ganti, jadi ini normal. Coba muat ulang beberapa saat lagi${vm.country === "CA" ? ", atau pakai VPNBook Kanada di atas yang selalu ada" : ", atau lihat negara satunya"}.</div>`
+        ? `<div class="hint-text" style="padding:20px 12px;text-align:center;background:var(--panel-subtle);border-radius:12px">Saat ini tidak ada server TCP ${label} di daftar VPNGate. Daftarnya parsial dan berganti-ganti, jadi ini normal. Coba muat ulang beberapa saat lagi${vm.country !== "HK" ? `, atau pakai VPNBook ${label} di atas yang selalu ada` : ", atau lihat negara lainnya"}.</div>`
         : vm.servers
             .map(
               (srv) => `
@@ -2368,12 +2368,13 @@ function renderModal(): string {
       <div class="${modalBackdropCls}" id="modal-backdrop">
         <div class="${modalBoxCls}" style="max-width:620px">
           <div class="modal-head">
-            <span>VPN Gratis (Kanada &amp; Hong Kong) · config .ovpn VPNGate</span>
+            <span>VPN Gratis (Kanada, Amerika &amp; Hong Kong) · config .ovpn VPNGate</span>
             <button class="icon-op" id="btn-close-modal">${ICO.close}</button>
           </div>
           <div class="modal-body">
             <div class="field-row" style="gap:8px">
               <button class="btn sm ${vm.country === "CA" ? "primary" : ""}" id="btn-vpngate-ca" ${vm.loading ? "disabled" : ""}>Kanada</button>
+              <button class="btn sm ${vm.country === "US" ? "primary" : ""}" id="btn-vpngate-us" ${vm.loading ? "disabled" : ""}>Amerika</button>
               <button class="btn sm ${vm.country === "HK" ? "primary" : ""}" id="btn-vpngate-hk" ${vm.loading ? "disabled" : ""}>Hong Kong</button>
               <button class="btn sm" id="btn-vpngate-reload" ${vm.loading ? "disabled" : ""}>${ICO.refresh} Muat Ulang</button>
             </div>
@@ -3315,7 +3316,7 @@ function bindEvents(): void {
     void runAction(() => api.toggleVpnKanada());
   });
 
-  const loadVpnGate = async (country: "CA" | "HK") => {
+  const loadVpnGate = async (country: "CA" | "US" | "HK") => {
     modal = { kind: "vpn_gate", country, loading: true, servers: [], message: "", downloadingIp: "", vpnbookPassword: modal?.kind === "vpn_gate" ? modal.vpnbookPassword : "", connectingKey: "", conn: modal?.kind === "vpn_gate" ? modal.conn : null };
     render();
     try {
@@ -3349,6 +3350,7 @@ function bindEvents(): void {
     })();
   });
   document.getElementById("btn-vpngate-ca")?.addEventListener("click", () => void loadVpnGate("CA"));
+  document.getElementById("btn-vpngate-us")?.addEventListener("click", () => void loadVpnGate("US"));
   document.getElementById("btn-vpngate-hk")?.addEventListener("click", () => void loadVpnGate("HK"));
   document.getElementById("btn-vpngate-reload")?.addEventListener("click", () => {
     if (modal?.kind === "vpn_gate") void loadVpnGate(modal.country);
@@ -3400,11 +3402,12 @@ function bindEvents(): void {
   });
   document.getElementById("btn-vpnbook-download")?.addEventListener("click", () => {
     if (modal?.kind !== "vpn_gate") return;
+    const country = modal.country === "US" ? "US" : "CA";
     modal = { ...modal, downloadingIp: "vpnbook" };
     render();
     void (async () => {
       try {
-        const res = await api.downloadVpnBookCanada();
+        const res = await api.downloadVpnBook(country);
         showToast(res.message);
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err), true);
@@ -3433,7 +3436,7 @@ function bindEvents(): void {
     if (modal?.kind !== "vpn_gate") return;
     const password = modal.vpnbookPassword.trim();
     if (!password) { showToast("Isi dulu password VPNBook terkini dari vpnbook.com.", true); return; }
-    connectVpnUi("vpnbook", { source: "vpnbook", username: "vpnbook", password });
+    connectVpnUi("vpnbook", { source: "vpnbook", country: modal.country === "US" ? "US" : "CA", username: "vpnbook", password });
   });
   document.querySelectorAll<HTMLElement>("[data-vpngate-connect]").forEach((el) => {
     el.onclick = () => {
