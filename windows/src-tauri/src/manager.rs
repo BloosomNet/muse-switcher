@@ -1631,7 +1631,12 @@ impl AppManager {
         vpngate::download_config(country, ip).await
       }
 
-      "downloadVpnBookCanada" => vpngate::download_vpnbook_canada().await,
+      "downloadVpnBookCanada" => vpngate::download_vpnbook("CA").await,
+
+      "downloadVpnBook" => {
+        let country = arg0.get("country").and_then(|v| v.as_str()).unwrap_or("CA");
+        vpngate::download_vpnbook(country).await
+      }
 
       "connectVpn" => {
         let data_dir = {
