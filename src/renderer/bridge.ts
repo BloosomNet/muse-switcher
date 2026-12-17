@@ -107,12 +107,13 @@ export interface MuseDesktopApi {
   ) => Promise<{ count: number; format: string }>;
   testProxy: (proxyUrl: string) => Promise<ProxyTestResult>;
   toggleVpnKanada: () => Promise<ManagerSnapshot>;
-  listVpnGateServers: (country: "CA" | "HK") => Promise<VpnGateListResult>;
-  downloadVpnConfig: (country: "CA" | "HK", ip: string) => Promise<VpnGateDownloadResult>;
+  listVpnGateServers: (country: "CA" | "US" | "HK") => Promise<VpnGateListResult>;
+  downloadVpnConfig: (country: "CA" | "US" | "HK", ip: string) => Promise<VpnGateDownloadResult>;
   downloadVpnBookCanada: () => Promise<VpnGateDownloadResult>;
+  downloadVpnBook: (country: "CA" | "US") => Promise<VpnGateDownloadResult>;
   connectVpn: (payload: {
     source: "vpnbook" | "vpngate";
-    country?: "CA" | "HK";
+    country?: "CA" | "US" | "HK";
     ip?: string;
     username: string;
     password: string;
@@ -316,6 +317,7 @@ export function createNativeMuseApi(): MuseDesktopApi {
     listVpnGateServers: (country) => invoke("listVpnGateServers", { country }),
     downloadVpnConfig: (country, ip) => invoke("downloadVpnConfig", { country, ip }),
     downloadVpnBookCanada: () => invoke("downloadVpnBookCanada"),
+    downloadVpnBook: (country) => invoke("downloadVpnBook", { country }),
     connectVpn: (payload) => invoke("connectVpn", payload),
     disconnectVpn: () => invoke("disconnectVpn"),
     vpnStatus: () => invoke("vpnStatus"),
