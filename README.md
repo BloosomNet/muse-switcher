@@ -1,10 +1,13 @@
 # Muse Switcher — Native macOS & Windows Multi-Account Client for Meta Muse (`muse.ai`)
 
 <p align="left">
+
+> Versi kami yang dikembangkan sendiri dari proyek awal [lucaisgrowing/muse-switcher](https://github.com/lucaisgrowing/muse-switcher). Rilis dan update otomatis sekarang dari repo ini.
+
   <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a> ·
-  <a href="https://lucaisgrowing.github.io/muse-switcher/">Website</a> ·
-  <a href="https://github.com/lucaisgrowing/muse-switcher/releases/latest">Download (macOS .dmg / Windows .exe)</a> ·
-  <a href="https://lucaisgrowing.github.io/muse-switcher/llms.txt">llms.txt</a>
+  <a href="https://github.com/BloosomNet/muse-switcher">Website</a> ·
+  <a href="https://github.com/BloosomNet/muse-switcher/releases/latest">Download (Windows .exe)</a> ·
+  <a href="https://github.com/BloosomNet/muse-switcher">llms.txt</a>
 </p>
 
 <p align="center">
@@ -68,7 +71,7 @@ Stop logging in and out on mobile Safari. Control every isolated Muse account ru
 
 ## Download or Build (macOS 14+ & Windows 10/11)
 
-Download the latest installers from **[GitHub Releases](https://github.com/lucaisgrowing/muse-switcher/releases/latest)**:
+Download the latest installers from **[GitHub Releases](https://github.com/BloosomNet/muse-switcher/releases/latest)**:
 - **macOS (Apple Silicon)**: `Muse-Switcher-*-macOS-arm64.dmg`
 - **Windows (x64)**: `Muse-Switcher-*-Windows-x64-setup.exe` (uses built-in Edge WebView2)
 
@@ -104,10 +107,10 @@ MIT
 
 ## Star History
 
-<a href="https://star-history.com/#lucaisgrowing/muse-switcher&Date">
+<a href="https://star-history.com/#BloosomNet/muse-switcher&Date">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lucaisgrowing/muse-switcher&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=lucaisgrowing/muse-switcher&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=lucaisgrowing/muse-switcher&type=Date" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=BloosomNet/muse-switcher&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=BloosomNet/muse-switcher&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=BloosomNet/muse-switcher&type=Date" />
  </picture>
 </a>
