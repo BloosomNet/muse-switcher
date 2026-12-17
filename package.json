@@ -1,6 +1,6 @@
 {
   "name": "muse-switcher",
-  "version": "1.7.17",
+  "version": "1.7.18",
   "description": "Muse Switcher — klien desktop Windows untuk Muse (muse.ai): ganti banyak akun terisolasi, grup multi-akun, dan pengelolaan plugin/Skill",
   "scripts": {
     "dev:ui": "vite",
