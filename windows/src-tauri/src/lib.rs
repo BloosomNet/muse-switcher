@@ -5,6 +5,7 @@ mod models;
 mod muse_scripts;
 mod relay;
 mod updater;
+mod vpn;
 
 use manager::AppManager;
 use serde_json::Value;
@@ -73,6 +74,7 @@ pub fn run() {
             });
           }
           "tray_quit" => {
+            vpn::shutdown();
             QUIT_REQUESTED.store(true, Ordering::SeqCst);
             app_handle.exit(0);
           }
@@ -169,5 +171,9 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![muse_dispatch])
     .build(tauri::generate_context!())
     .expect("error while building Muse Switcher Windows app")
-    .run(|_, _| {});
+    .run(|_, event| {
+      if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+        vpn::shutdown();
+      }
+    });
 }

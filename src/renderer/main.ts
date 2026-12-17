@@ -755,6 +755,18 @@ function renderTopBar(): string {
       </nav>
 
       <div class="topbar-right">
+        ${(() => {
+          const vpn = snapshot.vpnKanadaState;
+          const label = vpn?.busy
+            ? "VPN Kanada…"
+            : vpn?.running
+              ? `VPN Kanada nyala${vpn.exitIp ? ` · ${esc(vpn.exitIp)}` : ""}`
+              : "VPN Kanada (VPNBook)";
+          const title = vpn?.message
+            ? esc(vpn.message)
+            : "Nyalakan VPN Kanada, akun berproxy socks5://127.0.0.1:11080 langsung jalan";
+          return `<button class="update-pill ${vpn?.running ? "vpn-on" : ""}" id="btn-toggle-vpn-kanada" data-no-drag="1" title="${title}">${label}</button>`;
+        })()}
         ${updateBtnHtml}
         ${snapshot.accounts.length > 1 ? `<button class="top-icon-btn ${isSplitViewActive() ? "active" : ""}" id="btn-toggle-split-view" data-no-drag="1" title="${bi(`双号分屏对照 (${modKeyLabel()}⇧\\)`, `Split View (${modKeyLabel()}Shift+\\)`)}">${ICO.columns}</button>` : ""}
         <button class="top-icon-btn" id="btn-open-tasks-modal" data-no-drag="1" title="${t("tasksTitle", languagePref)}">${ICO.calendar}</button>
@@ -2444,6 +2456,7 @@ function renderModal(): string {
               <div class="field-row">
                 <input id="m-acc-proxy" class="input" placeholder="留空则跟随系统代理" value="${esc(modal.proxyUrl)}" />
                 <button class="btn sm" id="btn-test-proxy">测试连接</button>
+                <button class="btn sm" id="btn-use-vpn-kanada" title="Isi proxy VPN Kanada; nyalakan tombol VPN Kanada di bar atas">Pakai VPN Kanada</button>
               </div>
               ${modal.proxyTestMsg ? `<div class="hint-text">${esc(modal.proxyTestMsg)}</div>` : ""}
             </div>
@@ -3197,6 +3210,10 @@ function bindEvents(): void {
     languagePref = next;
     saveLanguagePref(next);
     render();
+  });
+
+  document.getElementById("btn-toggle-vpn-kanada")?.addEventListener("click", () => {
+    void runAction(() => api.toggleVpnKanada());
   });
 
   document.getElementById("btn-toggle-theme")?.addEventListener("click", () => {
@@ -4433,6 +4450,13 @@ function bindEvents(): void {
 
   if (modal?.kind === "account") {
     const m = modal;
+    document.getElementById("btn-use-vpn-kanada")?.addEventListener("click", () => {
+      const input = document.getElementById("m-acc-proxy") as HTMLInputElement | null;
+      if (input) input.value = "socks5://127.0.0.1:11080";
+      m.proxyUrl = "socks5://127.0.0.1:11080";
+      m.proxyTestMsg = "Proxy VPN Kanada terisi. Nyalakan tombol VPN Kanada di bar atas, lalu Tes Koneksi.";
+      render();
+    });
     document.getElementById("btn-test-proxy")?.addEventListener("click", () => {
       const proxy = (document.getElementById("m-acc-proxy") as HTMLInputElement)?.value || "";
       m.alias = (document.getElementById("m-acc-alias") as HTMLInputElement)?.value || "";

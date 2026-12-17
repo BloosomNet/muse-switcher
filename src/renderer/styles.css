@@ -297,6 +297,12 @@ html, body, #app {
   }
 }
 
+.update-pill.vpn-on {
+  background: #1a7f4b;
+  border-color: transparent;
+  color: #ffffff;
+}
+
 .update-pill.pulse {
   animation: updatePillPulse 2.8s ease-in-out infinite;
 }

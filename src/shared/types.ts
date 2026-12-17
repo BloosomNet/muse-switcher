@@ -265,6 +265,14 @@ export interface RelayConfig {
   mobileBaseUrl: string;
 }
 
+export interface VpnKanadaState {
+  running: boolean;
+  busy: boolean;
+  message: string;
+  exitIp: string | null;
+  proxyUrl: string;
+}
+
 export interface RelayState {
   running: boolean;
   port: number;
@@ -409,4 +417,5 @@ export interface ManagerSnapshot {
   updateState?: UpdateState;
   downloads?: DownloadItemRecord[];
   relayState?: RelayState;
+  vpnKanadaState?: VpnKanadaState;
 }

@@ -446,6 +446,28 @@ impl Default for RelayConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VpnKanadaState {
+  pub running: bool,
+  pub busy: bool,
+  pub message: String,
+  pub exit_ip: Option<String>,
+  pub proxy_url: String,
+}
+
+impl VpnKanadaState {
+  pub fn idle() -> Self {
+    Self {
+      running: false,
+      busy: false,
+      message: "VPN Kanada mati.".into(),
+      exit_ip: None,
+      proxy_url: "socks5://127.0.0.1:11080".into(),
+    }
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RelayState {
   pub running: bool,
   pub port: u16,
@@ -678,6 +700,7 @@ pub struct ManagerSnapshot {
   pub update_state: UpdateState,
   pub downloads: Vec<DownloadItemRecord>,
   pub relay_state: RelayState,
+  pub vpn_kanada_state: VpnKanadaState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

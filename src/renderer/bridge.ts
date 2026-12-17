@@ -66,6 +66,7 @@ export interface MuseDesktopApi {
     format: "json" | "netscape" | "header"
   ) => Promise<{ count: number; format: string }>;
   testProxy: (proxyUrl: string) => Promise<ProxyTestResult>;
+  toggleVpnKanada: () => Promise<ManagerSnapshot>;
   reloadActiveMuse: () => Promise<void>;
   navigateActiveMuse: (action: "back" | "forward" | "home") => Promise<void>;
   copyActiveMuseUrl: () => Promise<{ url: string }>;
@@ -259,6 +260,7 @@ export function createNativeMuseApi(): MuseDesktopApi {
     refreshAccountQuota: (accountId) => invoke("refreshAccountQuota", accountId ?? ""),
     copyAccountCookies: (accountId, format) => invoke("copyAccountCookies", accountId, format),
     testProxy: (proxyUrl) => invoke("testProxy", proxyUrl),
+    toggleVpnKanada: () => invoke("toggleVpnKanada"),
     reloadActiveMuse: () => invoke("reloadActiveMuse"),
     navigateActiveMuse: (action) => invoke("navigateActiveMuse", action),
     copyActiveMuseUrl: () => invoke("copyActiveMuseUrl"),

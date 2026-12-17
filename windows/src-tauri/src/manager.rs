@@ -21,6 +21,7 @@ use crate::models::{
   WebDavConfig,
 };
 use crate::muse_scripts;
+use crate::vpn;
 use crate::updater::{download_and_launch_windows_installer, fetch_latest_github_release};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -203,6 +204,7 @@ impl AppManager {
       update_state: st.update_state.clone(),
       downloads: st.downloads.clone(),
       relay_state: st.relay_state.clone(),
+      vpn_kanada_state: vpn::status(),
     }
   }
 
@@ -1592,6 +1594,19 @@ impl AppManager {
         }
         self.emit_snapshot(app).await;
         Ok(json!({ "count": specs.len(), "format": fmt }))
+      }
+
+      "toggleVpnKanada" => {
+        let data_dir = {
+          let st = self.inner.lock().await;
+          st.user_data_dir.clone()
+        };
+        let state = vpn::toggle(&data_dir).await;
+        {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(state.message.clone());
+        }
+        Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap())
       }
 
       "testProxy" => {
