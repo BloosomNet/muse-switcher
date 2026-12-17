@@ -17,7 +17,7 @@ import type {
   SharedCapabilityItem,
   SkillScope,
 } from "../shared/types";
-import type { MuseDesktopApi, VpnConnStatus, VpnGateServer } from "./bridge";
+import type { MuseDesktopApi } from "./bridge";
 import { createNativeMuseApi } from "./bridge";
 import {
   buildAuditCapabilitiesPrompt,
@@ -232,6 +232,11 @@ let selectedGroupTargets: MemberKey[] = [];
 let selectedAutoChannels: MemberKind[] = [];
 let groupDraftInput = "";
 let syncPassphrase = "";
+// Ekspor akun untuk HP: null = semua akun tercentang (bawaan).
+let exportSelectedAccountIds: Set<string> | null = null;
+let exportPassphrase = "";
+let exportPassphraseRepeat = "";
+let exportSessionsSummary = "";
 
 const AVATAR_GRADIENTS = [
   "linear-gradient(135deg, #0058d6, #2589ff)",
@@ -323,17 +328,6 @@ type ModalState =
     }
   | {
       kind: "downloads";
-    }
-  | {
-      kind: "vpn_gate";
-      country: "CA" | "US" | "HK";
-      loading: boolean;
-      servers: VpnGateServer[];
-      message: string;
-      downloadingIp: string;
-      vpnbookPassword: string;
-      connectingKey: string;
-      conn: VpnConnStatus | null;
     }
   | {
       kind: "tasks";
@@ -778,7 +772,6 @@ function renderTopBar(): string {
             : "Nyalakan VPN Kanada, akun berproxy socks5://127.0.0.1:11080 langsung jalan";
           return `<button class="update-pill ${vpn?.running ? "vpn-on" : ""}" id="btn-toggle-vpn-kanada" data-no-drag="1" title="${title}">${label}</button>`;
         })()}
-        <button class="update-pill" id="btn-open-vpn-gate" data-no-drag="1" title="Cari config .ovpn gratis server Kanada, Amerika, dan Hong Kong dari VPNGate">VPN Gratis .ovpn</button>
         ${updateBtnHtml}
         ${snapshot.accounts.length > 1 ? `<button class="top-icon-btn ${isSplitViewActive() ? "active" : ""}" id="btn-toggle-split-view" data-no-drag="1" title="${bi(`Layar terpisah dua akun (${modKeyLabel()}⇧\\)`, `Split View (${modKeyLabel()}Shift+\\)`)}">${ICO.columns}</button>` : ""}
         <button class="top-icon-btn" id="btn-open-tasks-modal" data-no-drag="1" title="${t("tasksTitle", languagePref)}">${ICO.calendar}</button>
@@ -1796,6 +1789,27 @@ function renderSkillsPluginsStage(): string {
 function renderSyncStage(): string {
   if (!snapshot) return `<main class="stage"></main>`;
   const wd = snapshot.settings.webdav;
+  const exportAccounts = snapshot.accounts;
+  const exportSelectedCount = exportAccounts.filter(
+    (a) => exportSelectedAccountIds === null || exportSelectedAccountIds.has(a.id)
+  ).length;
+  const exportAccountRows = exportAccounts
+    .map((a) => {
+      const checked =
+        exportSelectedAccountIds === null || exportSelectedAccountIds.has(a.id);
+      const meta = [a.email || "", a.authState === "logged_out" ? "belum masuk" : ""]
+        .filter(Boolean)
+        .join(" · ");
+      return `
+              <label style="display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--border);border-radius:10px;cursor:pointer">
+                <input type="checkbox" data-export-account="${esc(a.id)}" ${checked ? "checked" : ""} />
+                <span style="flex:1;min-width:0">
+                  <span style="display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.alias)}</span>
+                  ${meta ? `<span class="hint-text" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(meta)}</span>` : ""}
+                </span>
+              </label>`;
+    })
+    .join("");
   const noticeHtml = localToast
     ? `<div class="notice-bar ${localToast.isError ? "error" : ""}" style="margin:0">${esc(localToast.text)}</div>`
     : snapshot.notice
@@ -1825,6 +1839,38 @@ function renderSyncStage(): string {
               <button class="btn primary" id="btn-export-backup">${ICO.download} Ekspor cadangan terenkripsi</button>
               <button class="btn" id="btn-import-backup">${ICO.upload} Impor & gabung inkremental</button>
             </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-card-title">${ICO.lock} Ekspor Akun untuk HP (.musebackup)</div>
+            <div class="panel-card-desc">Pilih akun mana saja yang mau dibawa ke HP, atau ekspor semuanya sekaligus. Sesi masuk (cookie, termasuk HttpOnly) akun terpilih diambil dari profilnya di desktop ini lalu dienkripsi ke satu file .musebackup yang bisa diimpor aplikasi HP. Akun yang belum pernah masuk di desktop ini tidak akan punya cookie.</div>
+            <div class="notice-bar error" style="margin:0">File ini sama sensitifnya dengan kunci semua akun terpilih: siapa pun yang punya file ini dan kata sandinya bisa masuk sebagai akun-akun itu. Jangan kirim lewat chat, dan jangan berikan kata sandinya ke siapa pun.</div>
+            ${
+              exportAccounts.length === 0
+                ? `<div class="hint-text">Belum ada akun di desktop ini.</div>`
+                : `<div class="field">
+              <label>Akun yang diekspor (${exportSelectedCount} dari ${exportAccounts.length} dipilih)</label>
+              <div style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto">${exportAccountRows}</div>
+            </div>
+            <div class="field-row">
+              <button class="btn sm" id="btn-export-select-all">Pilih Semua</button>
+              <button class="btn sm" id="btn-export-clear">Kosongkan</button>
+            </div>`
+            }
+            <div class="field-row">
+              <div class="field" style="flex:1">
+                <label>Kata sandi file (min. 8 karakter)</label>
+                <input id="export-passphrase" class="input" type="password" placeholder="Kata sandi untuk membuka file di HP…" value="${esc(exportPassphrase)}" />
+              </div>
+              <div class="field" style="flex:1">
+                <label>Ulangi kata sandi</label>
+                <input id="export-passphrase-repeat" class="input" type="password" placeholder="Ketik ulang kata sandi yang sama…" value="${esc(exportPassphraseRepeat)}" />
+              </div>
+            </div>
+            <div class="field-row">
+              <button class="btn primary" id="btn-export-sessions" ${exportAccounts.length === 0 ? "disabled" : ""}>${ICO.download} Ekspor Akun untuk HP</button>
+            </div>
+            ${exportSessionsSummary ? `<div class="notice-bar" style="margin:0">${esc(exportSessionsSummary)}</div>` : ""}
           </div>
 
           <div class="panel-card">
@@ -2301,94 +2347,6 @@ function renderModal(): string {
           <div class="modal-foot" style="justify-content:space-between">
             <button class="btn sm" id="btn-reset-relay-secrets" title="Langsung batalkan kode QR lama dan HP yang sudah terhubung">Reset kunci pairing</button>
             <button class="btn primary" id="btn-cancel-modal">Selesai</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-
-  if (modal.kind === "vpn_gate") {
-    const vm = modal;
-    const label = vm.country === "CA" ? "Kanada" : vm.country === "US" ? "Amerika Serikat" : "Hong Kong";
-    const fmtUptime = (ms: number | null): string => {
-      if (!ms || ms <= 0) return "uptime tidak diketahui";
-      const days = Math.floor(ms / 86400000);
-      if (days >= 1) return `uptime ${days} hari`;
-      const hours = Math.floor(ms / 3600000);
-      if (hours >= 1) return `uptime ${hours} jam`;
-      return `uptime ${Math.max(1, Math.floor(ms / 60000))} menit`;
-    };
-    const connHtml = vm.conn
-      ? `<div class="hint-text" style="padding:10px 12px;background:var(--panel-subtle);border-radius:12px;line-height:1.6">
-          <strong>${vm.conn.state === "connected" ? "VPN tersambung" : "VPN terputus"}</strong>${vm.conn.label ? ` · ${esc(vm.conn.label)}` : ""}
-          ${vm.conn.message ? `<br />${esc(vm.conn.message)}` : ""}
-          ${vm.conn.state === "connected" ? `<br /><button class="btn xs" id="btn-vpn-disconnect" ${vm.connectingKey ? "disabled" : ""}>Putus VPN</button>` : ""}
-          ${!vm.conn.openvpnFound ? `<br />OpenVPN belum terpasang di PC ini. <button class="btn xs" id="btn-openvpn-download">Unduh OpenVPN resmi</button>` : ""}
-        </div>`
-      : "";
-    const vpnbookHtml =
-      vm.country !== "HK"
-        ? `<div class="dl-modal-item">
-            <div class="dl-modal-item-top">
-              <div class="dl-modal-item-info">
-                <div class="dl-modal-item-name">VPNBook ${label} · TCP 443</div>
-                <div class="dl-modal-item-meta">Gratis dan selalu ada, tidak ikut daftar VPNGate yang berganti-ganti. Username <strong>vpnbook</strong>, password terkini lihat di vpnbook.com, berganti tiap 1 sampai 2 minggu.</div>
-                <input class="input" id="vpnbook-password" type="password" placeholder="Password VPNBook terkini" value="${esc(vm.vpnbookPassword)}" style="margin-top:8px" />
-              </div>
-              <div class="dl-modal-item-ops">
-                <button class="btn xs" id="btn-vpnbook-download" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.downloadingIp === "vpnbook" ? "Mengunduh…" : "Unduh .ovpn"}</button>
-                <button class="btn xs primary" id="btn-vpnbook-connect" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.connectingKey === "vpnbook" ? "Menyambungkan…" : "Sambungkan"}</button>
-              </div>
-            </div>
-          </div>`
-        : "";
-    const rowsHtml = vm.loading
-      ? `<div class="hint-text" style="padding:20px 0;text-align:center">Mengambil daftar server TCP ${label} dari VPNGate…</div>`
-      : vm.servers.length === 0
-        ? `<div class="hint-text" style="padding:20px 12px;text-align:center;background:var(--panel-subtle);border-radius:12px">Saat ini tidak ada server TCP ${label} di daftar VPNGate. Daftarnya parsial dan berganti-ganti, jadi ini normal. Coba muat ulang beberapa saat lagi${vm.country !== "HK" ? `, atau pakai VPNBook ${label} di atas yang selalu ada` : ", atau lihat negara lainnya"}.</div>`
-        : vm.servers
-            .map(
-              (srv) => `
-                <div class="dl-modal-item">
-                  <div class="dl-modal-item-top">
-                    <div class="dl-modal-item-info">
-                      <div class="dl-modal-item-name">${label} · ${esc(srv.ip)} · TCP ${esc(srv.port ?? 443)}</div>
-                      <div class="dl-modal-item-meta">${esc(srv.hostname)} · ping ${srv.pingMs === null ? "?" : srv.pingMs} ms · speed ${esc(srv.speedMbps)} Mbps · score ${esc(srv.score)} · ${fmtUptime(srv.uptimeMs)}${srv.sessions !== null ? ` · ${esc(srv.sessions)} sesi` : ""}</div>
-                    </div>
-                    <div class="dl-modal-item-ops">
-                      <button class="btn xs" data-vpngate-download="${esc(srv.ip)}" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.downloadingIp === srv.ip ? "Mengunduh…" : "Unduh .ovpn"}</button>
-                      <button class="btn xs primary" data-vpngate-connect="${esc(srv.ip)}" ${vm.downloadingIp || vm.connectingKey ? "disabled" : ""}>${vm.connectingKey === srv.ip ? "Menyambungkan…" : "Sambungkan"}</button>
-                    </div>
-                  </div>
-                </div>`
-            )
-            .join("");
-    return `
-      <div class="${modalBackdropCls}" id="modal-backdrop">
-        <div class="${modalBoxCls}" style="max-width:620px">
-          <div class="modal-head">
-            <span>VPN Gratis (Kanada, Amerika &amp; Hong Kong) · config .ovpn VPNGate</span>
-            <button class="icon-op" id="btn-close-modal">${ICO.close}</button>
-          </div>
-          <div class="modal-body">
-            <div class="field-row" style="gap:8px">
-              <button class="btn sm ${vm.country === "CA" ? "primary" : ""}" id="btn-vpngate-ca" ${vm.loading ? "disabled" : ""}>Kanada</button>
-              <button class="btn sm ${vm.country === "US" ? "primary" : ""}" id="btn-vpngate-us" ${vm.loading ? "disabled" : ""}>Amerika</button>
-              <button class="btn sm ${vm.country === "HK" ? "primary" : ""}" id="btn-vpngate-hk" ${vm.loading ? "disabled" : ""}>Hong Kong</button>
-              <button class="btn sm" id="btn-vpngate-reload" ${vm.loading ? "disabled" : ""}>${ICO.refresh} Muat Ulang</button>
-            </div>
-            ${vm.message ? `<div class="hint-text">${esc(vm.message)}</div>` : ""}
-            ${connHtml}
-            ${vpnbookHtml}
-            <div class="dl-modal-list" style="max-height:40vh;overflow:auto">${rowsHtml}</div>
-            <div class="hint-text" style="line-height:1.6">
-              Cara pakai: tekan Sambungkan pada server pilihanmu, aplikasi ini menyambungkannya sendiri memakai OpenVPN yang terpasang di PC. Windows akan meminta izin administrator, setujui saja. Server VPNGate username dan password-nya <strong>vpn</strong> dan <strong>vpn</strong>. Semua server di sini TCP. Sesudah tersambung, seluruh koneksi PC lewat VPN itu, jadi aplikasi ini ikut lewat negara tersebut. Tombol Unduh .ovpn tetap ada bila kamu mau menyambungkannya manual.
-              <br />Ini server gratis sukarelawan, lalu lintasmu lewat mesin orang lain. Pakai untuk ganti negara saja, jangan untuk perbankan atau akun yang sangat penting.
-            </div>
-          </div>
-          <div class="modal-foot">
-            <button class="btn primary" id="btn-cancel-modal">Tutup</button>
           </div>
         </div>
       </div>
@@ -3314,136 +3272,6 @@ function bindEvents(): void {
 
   document.getElementById("btn-toggle-vpn-kanada")?.addEventListener("click", () => {
     void runAction(() => api.toggleVpnKanada());
-  });
-
-  const loadVpnGate = async (country: "CA" | "US" | "HK") => {
-    modal = { kind: "vpn_gate", country, loading: true, servers: [], message: "", downloadingIp: "", vpnbookPassword: modal?.kind === "vpn_gate" ? modal.vpnbookPassword : "", connectingKey: "", conn: modal?.kind === "vpn_gate" ? modal.conn : null };
-    render();
-    try {
-      const res = await api.listVpnGateServers(country);
-      if (modal?.kind === "vpn_gate" && modal.country === country) {
-        modal = { ...modal, loading: false, servers: res.servers, message: res.message, downloadingIp: "" };
-        render();
-      }
-    } catch (err) {
-      if (modal?.kind === "vpn_gate" && modal.country === country) {
-        modal = {
-          kind: "vpn_gate",
-          country,
-          loading: false,
-          servers: [],
-          message: err instanceof Error ? err.message : String(err),
-          downloadingIp: "",
-          vpnbookPassword: modal.vpnbookPassword,
-          connectingKey: "",
-          conn: modal.conn,
-        };
-        render();
-      }
-    }
-  };
-  document.getElementById("btn-open-vpn-gate")?.addEventListener("click", () => {
-    void (async () => {
-      await openModal({ kind: "vpn_gate", country: "CA", loading: true, servers: [], message: "", downloadingIp: "", vpnbookPassword: "", connectingKey: "", conn: null });
-      void api.vpnStatus().then((conn) => { if (modal?.kind === "vpn_gate") { modal = { ...modal, conn }; render(); } }).catch(() => {});
-      await loadVpnGate("CA");
-    })();
-  });
-  document.getElementById("btn-vpngate-ca")?.addEventListener("click", () => void loadVpnGate("CA"));
-  document.getElementById("btn-vpngate-us")?.addEventListener("click", () => void loadVpnGate("US"));
-  document.getElementById("btn-vpngate-hk")?.addEventListener("click", () => void loadVpnGate("HK"));
-  document.getElementById("btn-vpngate-reload")?.addEventListener("click", () => {
-    if (modal?.kind === "vpn_gate") void loadVpnGate(modal.country);
-  });
-  document.querySelectorAll<HTMLElement>("[data-vpngate-download]").forEach((el) => {
-    el.onclick = () => {
-      const ip = el.dataset.vpngateDownload || "";
-      if (!ip || modal?.kind !== "vpn_gate") return;
-      const country = modal.country;
-      modal = { ...modal, downloadingIp: ip };
-      render();
-      void (async () => {
-        try {
-          const res = await api.downloadVpnConfig(country, ip);
-          showToast(`Config TCP tersimpan di ${res.path}. Username dan password vpn / vpn.`);
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : String(err), true);
-        } finally {
-          if (modal?.kind === "vpn_gate") {
-            modal = { ...modal, downloadingIp: "" };
-            render();
-          }
-        }
-      })();
-    };
-  });
-
-  document.getElementById("vpnbook-password")?.addEventListener("input", (e) => {
-    if (modal?.kind === "vpn_gate") modal = { ...modal, vpnbookPassword: (e.target as HTMLInputElement).value };
-  });
-  document.getElementById("btn-openvpn-download")?.addEventListener("click", () => {
-    void api.openExternalUrl("https://openvpn.net/client/");
-  });
-  document.getElementById("btn-vpn-disconnect")?.addEventListener("click", () => {
-    if (modal?.kind !== "vpn_gate") return;
-    modal = { ...modal, connectingKey: "disconnect" };
-    render();
-    void (async () => {
-      try {
-        const conn = await api.disconnectVpn();
-        if (modal?.kind === "vpn_gate") modal = { ...modal, conn, connectingKey: "" };
-        showToast(conn.message || "VPN diputus.");
-      } catch (err) {
-        if (modal?.kind === "vpn_gate") modal = { ...modal, connectingKey: "" };
-        showToast(err instanceof Error ? err.message : String(err), true);
-      }
-      render();
-    })();
-  });
-  document.getElementById("btn-vpnbook-download")?.addEventListener("click", () => {
-    if (modal?.kind !== "vpn_gate") return;
-    const country = modal.country === "US" ? "US" : "CA";
-    modal = { ...modal, downloadingIp: "vpnbook" };
-    render();
-    void (async () => {
-      try {
-        const res = await api.downloadVpnBook(country);
-        showToast(res.message);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err), true);
-      } finally {
-        if (modal?.kind === "vpn_gate") { modal = { ...modal, downloadingIp: "" }; render(); }
-      }
-    })();
-  });
-  const connectVpnUi = (key: string, payload: Parameters<MuseDesktopApi["connectVpn"]>[0]) => {
-    if (modal?.kind !== "vpn_gate") return;
-    modal = { ...modal, connectingKey: key };
-    render();
-    void (async () => {
-      try {
-        const conn = await api.connectVpn(payload);
-        if (modal?.kind === "vpn_gate") modal = { ...modal, conn, connectingKey: "" };
-        showToast(conn.message || "Status VPN diperbarui.", conn.errorCode === "openvpn_not_found");
-      } catch (err) {
-        if (modal?.kind === "vpn_gate") modal = { ...modal, connectingKey: "" };
-        showToast(err instanceof Error ? err.message : String(err), true);
-      }
-      render();
-    })();
-  };
-  document.getElementById("btn-vpnbook-connect")?.addEventListener("click", () => {
-    if (modal?.kind !== "vpn_gate") return;
-    const password = modal.vpnbookPassword.trim();
-    if (!password) { showToast("Isi dulu password VPNBook terkini dari vpnbook.com.", true); return; }
-    connectVpnUi("vpnbook", { source: "vpnbook", country: modal.country === "US" ? "US" : "CA", username: "vpnbook", password });
-  });
-  document.querySelectorAll<HTMLElement>("[data-vpngate-connect]").forEach((el) => {
-    el.onclick = () => {
-      const ip = el.dataset.vpngateConnect || "";
-      if (!ip || modal?.kind !== "vpn_gate") return;
-      connectVpnUi(ip, { source: "vpngate", country: modal.country, ip, username: "vpn", password: "vpn" });
-    };
   });
 
   document.getElementById("btn-toggle-theme")?.addEventListener("click", () => {
@@ -4415,6 +4243,78 @@ function bindEvents(): void {
   });
   document.getElementById("btn-import-backup")?.addEventListener("click", () => {
     void runAction(() => api.importEncryptedBackup(syncPassphrase));
+  });
+
+  document.querySelectorAll<HTMLInputElement>("[data-export-account]").forEach((el) => {
+    el.addEventListener("change", () => {
+      if (exportSelectedAccountIds === null) {
+        exportSelectedAccountIds = new Set((snapshot?.accounts || []).map((a) => a.id));
+      }
+      const id = el.dataset.exportAccount!;
+      if (el.checked) exportSelectedAccountIds.add(id);
+      else exportSelectedAccountIds.delete(id);
+      render();
+    });
+  });
+  document.getElementById("btn-export-select-all")?.addEventListener("click", () => {
+    exportSelectedAccountIds = new Set((snapshot?.accounts || []).map((a) => a.id));
+    render();
+  });
+  document.getElementById("btn-export-clear")?.addEventListener("click", () => {
+    exportSelectedAccountIds = new Set();
+    render();
+  });
+  const exportPassInp = document.getElementById("export-passphrase") as HTMLInputElement | null;
+  if (exportPassInp) {
+    exportPassInp.addEventListener("input", () => {
+      exportPassphrase = exportPassInp.value;
+    });
+  }
+  const exportPassRepeatInp = document.getElementById(
+    "export-passphrase-repeat"
+  ) as HTMLInputElement | null;
+  if (exportPassRepeatInp) {
+    exportPassRepeatInp.addEventListener("input", () => {
+      exportPassphraseRepeat = exportPassRepeatInp.value;
+    });
+  }
+  document.getElementById("btn-export-sessions")?.addEventListener("click", () => {
+    const ids = (snapshot?.accounts || [])
+      .filter((a) => exportSelectedAccountIds === null || exportSelectedAccountIds.has(a.id))
+      .map((a) => a.id);
+    if (ids.length === 0) {
+      showToast("Tidak ada akun terpilih. Centang minimal satu akun, atau tekan Pilih Semua.", true);
+      return;
+    }
+    if (exportPassphrase.length < 8) {
+      showToast("Kata sandi file minimal 8 karakter.", true);
+      return;
+    }
+    if (exportPassphrase !== exportPassphraseRepeat) {
+      showToast("Kata sandi dan ulangannya tidak sama.", true);
+      return;
+    }
+    void runAction(async () => {
+      const res = await api.exportAllSessions(exportPassphrase, ids);
+      // Kata sandi tidak disimpan sesudah ekspor.
+      exportPassphrase = "";
+      exportPassphraseRepeat = "";
+      if (!res.savedPath) {
+        exportSessionsSummary = "";
+        showToast("Ekspor dibatalkan, file tidak disimpan.");
+        render();
+        return;
+      }
+      const kosong =
+        res.noCookieAccountNames.length > 0
+          ? ` Akun tanpa cookie (belum pernah masuk atau sesinya kosong): ${res.noCookieAccountNames.join(", ")}.`
+          : "";
+      exportSessionsSummary = `Tersimpan: ${res.savedPath}. ${res.cookieAccountCount} dari ${res.accountCount} akun terpilih membawa cookie sesi.${kosong}`;
+      showToast(
+        `${res.cookieAccountCount} dari ${res.accountCount} akun diekspor terenkripsi untuk HP.`
+      );
+      render();
+    });
   });
   document.getElementById("btn-wd-test")?.addEventListener("click", () => {
     void runAction(async () => {
