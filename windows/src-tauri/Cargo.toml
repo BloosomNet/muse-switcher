@@ -1,6 +1,6 @@
 [package]
 name = "muse-switcher"
-version = "1.7.16"
+version = "1.7.17"
 description = "Muse Switcher: klien Windows native yang ringan untuk Meta Muse (muse.ai), ganti akun terisolasi, kolaborasi grup multi-akun, dan manajemen plugin/Skill"
 authors = ["lucaisgrowing"]
 edition = "2021"
