@@ -4,6 +4,10 @@ use crate::crypto_backup::{
   parse_cookie_input, parse_legacy_chrome_export, pull_encrypted_webdav, push_encrypted_webdav,
   summarize_cookie_expiry, test_proxy_connection, test_webdav_connection,
 };
+use crate::hp_import::{
+  apply_hp_import_to_accounts, installable_cookies, ConflictMode, HpImportAccountReport,
+  HpImportSummary, ImportAction,
+};
 use crate::group_engine::{
   build_group_member_prompt, build_review_stage_instruction, evaluate_account_quota,
   execute_local_cli_turn, execute_openai_api_turn, execute_plugin_webhook, parse_at_mentions,
@@ -3066,6 +3070,160 @@ impl AppManager {
         Ok(json!({ "snapshot": snap, "summary": Value::Null }))
       }
 
+      // Impor semua akun dari file .musebackup hasil ekspor HP sekaligus,
+      // termasuk memasang cookie sesi (HttpOnly juga) ke profil WebView2
+      // tiap akun supaya langsung login. Argumen:
+      // { passphrase, conflictMode: "overwrite" | "skip" }.
+      // Akun nama/id/email sama: overwrite = akun lama dipakai (id lama
+      // dipertahankan) dan cookie sesinya diganti; skip = dilewati.
+      // Hasil hanya berisi hitungan, nama akun, dan status per akun;
+      // nilai cookie dan kata sandi tidak pernah keluar.
+      "importAccountsFromHp" => {
+        let pass = arg0
+          .get("passphrase")
+          .and_then(|v| v.as_str())
+          .or_else(|| arg0.as_str())
+          .unwrap_or("")
+          .to_string();
+        let mode = ConflictMode::parse(
+          arg0
+            .get("conflictMode")
+            .and_then(|v| v.as_str())
+            .or_else(|| arg1.as_str()),
+        );
+        let Some(path) = rfd::FileDialog::new()
+          .add_filter("Muse Switcher Backup", &["musebackup"])
+          .pick_file()
+        else {
+          let snap = self.emit_snapshot(app).await;
+          return Ok(json!({ "snapshot": snap, "summary": Value::Null, "cancelled": true }));
+        };
+        let raw = fs::read(&path).map_err(|e| e.to_string())?;
+        let payload = decrypt_backup_envelope(&raw, &pass)?;
+        if payload.accounts.is_empty() {
+          return Err("File tidak berisi akun. Ekspor ulang dari HP lalu coba lagi.".to_string());
+        }
+
+        // Terapkan semua akun ke store dulu (satu kunci), simpan, baru
+        // pasang cookie satu per satu supaya kegagalan satu akun tidak
+        // menggagalkan akun lain.
+        let applied = {
+          let mut st = self.inner.lock().await;
+          let applied = apply_hp_import_to_accounts(
+            &mut st.store.accounts,
+            &payload.accounts,
+            mode,
+            || uuid::Uuid::new_v4().to_string(),
+          );
+          if st.active_account_id.is_none() {
+            st.active_account_id = st.store.accounts.first().map(|a| a.id.clone());
+          }
+          save_store_atomic(&st.store, &st.store_path);
+          applied
+        };
+
+        let mut reports: Vec<HpImportAccountReport> = Vec::with_capacity(applied.len());
+        for item in &applied {
+          let specs = payload
+            .account_cookies
+            .get(&item.incoming_id)
+            .cloned()
+            .unwrap_or_default();
+          let has_cookies = !specs.is_empty();
+          if item.action == ImportAction::Skipped {
+            reports.push(HpImportAccountReport {
+              alias: item.alias.clone(),
+              status: "skipped".into(),
+              cookie_count: 0,
+              has_cookies,
+              message: Some("Nama/id/email sama dengan akun yang sudah ada".into()),
+            });
+            continue;
+          }
+          let target_id = item.target_id.clone().unwrap_or_default();
+          match self
+            .install_imported_cookies(
+              app,
+              &target_id,
+              &specs,
+              item.action == ImportAction::Overwritten,
+            )
+            .await
+          {
+            Ok((installed, attempted)) => {
+              if attempted > 0 && installed == 0 {
+                reports.push(HpImportAccountReport {
+                  alias: item.alias.clone(),
+                  status: "failed".into(),
+                  cookie_count: 0,
+                  has_cookies,
+                  message: Some(
+                    "Akun masuk, tapi cookie sesi gagal dipasang; masuk manual sekali di akun ini"
+                      .into(),
+                  ),
+                });
+              } else {
+                reports.push(HpImportAccountReport {
+                  alias: item.alias.clone(),
+                  status: item.action.as_str().into(),
+                  cookie_count: installed,
+                  has_cookies,
+                  message: if !has_cookies {
+                    Some("Tidak ada cookie di file; akun perlu masuk manual".into())
+                  } else if installed < attempted {
+                    Some(format!(
+                      "{} dari {} cookie gagal dipasang",
+                      attempted - installed,
+                      attempted
+                    ))
+                  } else {
+                    None
+                  },
+                });
+              }
+            }
+            Err(_) => {
+              reports.push(HpImportAccountReport {
+                alias: item.alias.clone(),
+                status: "failed".into(),
+                cookie_count: 0,
+                has_cookies,
+                message: Some(
+                  "Akun masuk, tapi tampilan akun gagal dibuat untuk memasang cookie".into(),
+                ),
+              });
+            }
+          }
+        }
+
+        // Pulihkan tata letak tampilan seperti semula.
+        {
+          let mut st = self.inner.lock().await;
+          Self::apply_layout_locked(app, &mut st);
+        }
+        let summary = HpImportSummary {
+          added: reports.iter().filter(|r| r.status == "added").count(),
+          overwritten: reports.iter().filter(|r| r.status == "overwritten").count(),
+          skipped: reports.iter().filter(|r| r.status == "skipped").count(),
+          failed: reports.iter().filter(|r| r.status == "failed").count(),
+          no_cookie_account_names: reports
+            .iter()
+            .filter(|r| !r.has_cookies && r.status != "skipped")
+            .map(|r| r.alias.clone())
+            .collect(),
+          accounts: reports,
+        };
+        {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(format!(
+            "Impor dari HP: {} masuk, {} ditimpa, {} dilewati, {} gagal",
+            summary.added, summary.overwritten, summary.skipped, summary.failed
+          ));
+        }
+        let snap = self.persist_and_emit(app).await;
+        Ok(json!({ "snapshot": snap, "summary": summary, "cancelled": false }))
+      }
+
       "importLegacyChromeExport" => {
         if let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
           let raw = fs::read_to_string(&path).map_err(|e| e.to_string())?;
@@ -3307,6 +3465,74 @@ impl AppManager {
       Some(e) => Err(e),
       None => Ok(Vec::new()),
     }
+  }
+
+  /// Pasang cookie sesi hasil impor ke profil WebView2 satu akun
+  /// (dibuat tersembunyi bila belum ada), lalu muat ulang/navigasi
+  /// muse.ai supaya sesi terbaca. Untuk overwrite, cookie lama domain
+  /// Muse/Meta/Facebook dihapus dulu dari daftar cookies().
+  /// Operasi cookie sinkron dijalankan di spawn_blocking karena di
+  /// Windows pemanggilan dari command/event handler bisa deadlock.
+  /// Mengembalikan (terpasang, dicoba). Nilai cookie tidak dilog.
+  async fn install_imported_cookies(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    account_id: &str,
+    specs: &[CookieSpec],
+    replace_existing: bool,
+  ) -> Result<(usize, usize), String> {
+    let label = self.ensure_account_view(app, account_id, false).await?;
+    let cookies = installable_cookies(specs, now_ms() / 1000);
+    let attempted = cookies.len();
+    let Some(wv) = app.get_webview(&label) else {
+      return Err("Tampilan akun tidak ditemukan".to_string());
+    };
+    let installed = tokio::task::spawn_blocking(move || {
+      if replace_existing {
+        if let Ok(existing) = wv.cookies() {
+          for old in existing {
+            let domain = old.domain().unwrap_or("").to_string();
+            if is_muse_allowed_cookie_domain(&domain) {
+              let _ = wv.delete_cookie(old);
+            }
+          }
+        }
+      }
+      let mut ok = 0usize;
+      for cookie in cookies {
+        if wv.set_cookie(cookie).is_ok() {
+          ok += 1;
+        }
+      }
+      ok
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if installed > 0 {
+      let (exp, sess) = summarize_cookie_expiry(specs);
+      let is_active = {
+        let mut st = self.inner.lock().await;
+        if let Some(acc) = st.store.accounts.iter_mut().find(|a| a.id == account_id) {
+          acc.auth_state = "authenticated".into();
+          acc.cookie_expires_at_ms = exp;
+          acc.cookie_session_only = sess;
+        }
+        save_store_atomic(&st.store, &st.store_path);
+        st.active_account_id.as_deref() == Some(account_id)
+          && st.active_section == "accounts"
+      };
+      if let Some(wv) = app.get_webview(&label) {
+        if is_active {
+          // Akun yang sedang dibuka: muat ulang saja supaya posisi
+          // chat tidak hilang, sesi baru tetap terbaca.
+          let _ = wv.eval("location.reload();");
+        } else if let Ok(url) = Url::parse("https://muse.ai/") {
+          let _ = wv.navigate(url);
+        }
+      }
+    }
+    Ok((installed, attempted))
   }
 
   async fn build_backup_payload(&self) -> BackupPayload {

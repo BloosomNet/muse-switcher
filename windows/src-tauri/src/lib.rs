@@ -1,5 +1,6 @@
 mod crypto_backup;
 mod group_engine;
+mod hp_import;
 mod manager;
 mod models;
 mod muse_scripts;

@@ -1,10 +1,10 @@
-name: Build Windows Client
+name: Build Windows Client + Android APK
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Optional existing GitHub Release tag (e.g. v1.5.0) to attach the Windows installer to"
+        description: "Optional existing GitHub Release tag (e.g. v1.5.0) to attach the Windows installer and Android APK to"
         required: false
         default: ""
   push:
@@ -98,3 +98,116 @@ jobs:
           if (-not $sum) { throw "Checksum file missing; refusing to publish installer without .sha256" }
           gh release upload $tag $exe.FullName $sum.FullName --clobber
           Write-Host "Uploaded $($exe.Name) + $($sum.Name) to GitHub Release $tag"
+
+  # APK HP dari sumber di android/, versi disamakan dengan desktop.
+  # needs build-windows supaya Release (bila tag) sudah dibuat job desktop
+  # dan APK tinggal diunggah ke Release yang sama.
+  build-android:
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Verify APK version matches desktop version
+        run: |
+          ver="$(node -p "require('./package.json').version")"
+          apk_ver="$(grep -oE 'versionName "[^"]+"' android/app/build.gradle | head -1 | cut -d'"' -f2)"
+          echo "Desktop version: $ver / APK versionName: $apk_ver"
+          if [ "$ver" != "$apk_ver" ]; then
+            echo "::error::Versi APK ($apk_ver) tidak sama dengan versi desktop ($ver). Samakan versionName+versionCode di android/app/build.gradle."
+            exit 1
+          fi
+
+      # Tanda tangan tetap: APK update hanya bisa menimpa aplikasi
+      # terpasang bila sertifikatnya sama. Keystore TIDAK ada di repo;
+      # CI mengambilnya dari secret. Secret yang dibutuhkan:
+      #   ANDROID_KEYSTORE_BASE64   isi muse-switcher-hp.keystore (base64)
+      #   ANDROID_KEYSTORE_PASSWORD storePassword
+      #   ANDROID_KEY_ALIAS         keyAlias
+      #   ANDROID_KEY_PASSWORD      keyPassword
+      # Tanpa secret, job GAGAL tertutup: APK debug-signed tidak bisa
+      # menimpa/update APK bertanda tangan keystore tetap di HP user,
+      # jadi lebih baik rilis berhenti daripada menerbitkan APK yang
+      # memutus jalur update otomatis.
+      - name: Restore signing keystore from secrets (if configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p android/keystore
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/keystore/muse-switcher-hp.keystore
+            {
+              echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+              echo "keyAlias=$ANDROID_KEY_ALIAS"
+              echo "keyPassword=$ANDROID_KEY_PASSWORD"
+            } > android/keystore/keystore.properties
+            chmod 600 android/keystore/muse-switcher-hp.keystore android/keystore/keystore.properties
+            echo "HAS_KEYSTORE=1" >> "$GITHUB_ENV"
+            echo "Keystore tetap dipulihkan dari secret; build release-signed."
+          else
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 belum diatur. Build APK dihentikan (gagal tertutup) supaya tidak menerbitkan APK bertanda tangan beda yang tidak bisa menimpa aplikasi terpasang. Atur secret ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD dari keystore tetap, lalu jalankan ulang."
+            exit 1
+          fi
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Package APK & checksum
+        run: |
+          ver="$(node -p "require('./package.json').version")"
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "::error::APK tidak ditemukan di $apk"
+            find android/app/build/outputs -name '*.apk' || true
+            exit 1
+          fi
+          mkdir -p dist-android
+          out="Muse-Switcher-HP-$ver.apk"
+          cp "$apk" "dist-android/$out"
+          (cd dist-android && sha256sum "$out" > "$out.sha256")
+          ls -la dist-android
+          cat "dist-android/$out.sha256"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: muse-switcher-android-apk
+          path: dist-android/*
+          if-no-files-found: error
+
+      - name: Upload APK to GitHub Release (same release as desktop)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=""
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          elif [ "${{ inputs.release_tag }}" != "" ]; then
+            tag="${{ inputs.release_tag }}"
+          fi
+          if [ -z "$tag" ]; then
+            echo "No release tag specified; skipping release upload."
+            exit 0
+          fi
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            echo "Creating GitHub Release $tag"
+            gh release create "$tag" --title "Muse Switcher $tag" --notes "Rilis Muse Switcher versi kami. Installer Windows + APK HP, masing-masing dengan file .sha256 untuk verifikasi update otomatis." || true
+          fi
+          gh release upload "$tag" dist-android/*.apk dist-android/*.apk.sha256 --clobber
+          echo "Uploaded APK + checksum to GitHub Release $tag"

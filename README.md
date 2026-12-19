@@ -67,6 +67,8 @@ Stop logging in and out on mobile Safari. Control every isolated Muse account ru
 ### 4. `SKILL.md` Library, Plugins & Encrypted Sync
 - **SKILL.md & Declarative Plugins**: Import/export standard YAML-frontmatter `SKILL.md` files, scan local skill directories, enable safe single-use tool auto-approval, export Muse chats to Markdown, inject custom CSS, or install JSON plugins with webhooks.
 - **End-to-End Encrypted Backup & WebDAV Sync**: Local `.musebackup` export/import (PBKDF2-SHA256 + `AES-256-GCM`) and WebDAV sync (Jianguoyun, Nextcloud, AList/OpenList, NAS), plus legacy Chrome extension migration and built-in GitHub Releases auto-updater.
+- **Pindah akun HP ⇄ PC**: Di halaman **Cadangan**, **Ekspor Akun untuk HP** menulis akun terpilih (bisa banyak / Pilih Semua) beserta sesi masuknya (cookie, termasuk HttpOnly) ke satu file `.musebackup` terenkripsi untuk diimpor aplikasi HP. Sebaliknya, **Impor Akun dari HP (.musebackup)** memasukkan semua akun dari file ekspor HP sekaligus ke desktop dan memasang cookie sesinya ke profil tiap akun, jadi langsung login. Akun yang nama/id/emailnya sama bisa dipilih **Timpa** (akun lama dipakai, sesi diganti sesi dari HP) atau **Lewati**; hasil impor dilaporkan per akun (masuk/ditimpa/dilewati/gagal, termasuk akun tanpa cookie). File ini sama sensitifnya dengan kunci semua akun di dalamnya: jangan kirim lewat chat dan jangan berikan kata sandinya ke siapa pun.
+- **Aplikasi HP (Android)**: Sumbernya ada di folder `android/` repo ini dan dibangun otomatis oleh workflow rilis yang sama dengan installer desktop. Setiap rilis GitHub menyertakan `Muse-Switcher-HP-<versi>.apk` plus file `.sha256`-nya, dengan versi yang sama dengan desktop. Aplikasi HP memeriksa rilis terbaru repo ini dan menawarkan update otomatis mengikuti rilis desktop, jadi tidak perlu unduh APK manual tiap versi. APK ditandatangani keystore tetap yang hanya masuk CI lewat secret GitHub; bila secret belum diatur, job APK gagal tertutup supaya tidak menerbitkan APK bertanda tangan beda. VPN Config per akun di HP baru sebatas UI, parser, dan penyimpanan config; core Xray-nya belum dipasang di versi ini, jadi belum bisa menyalakan tunnel.
 
 ---
 
@@ -75,6 +77,7 @@ Stop logging in and out on mobile Safari. Control every isolated Muse account ru
 Download the latest installers from **[GitHub Releases](https://github.com/BloosomNet/muse-switcher/releases/latest)**:
 - **macOS (Apple Silicon)**: `Muse-Switcher-*-macOS-arm64.dmg`
 - **Windows (x64)**: `Muse-Switcher-*-Windows-x64-setup.exe` (uses built-in Edge WebView2)
+- **Android (HP)**: `Muse-Switcher-HP-*.apk` (+ `.apk.sha256`) — versi sama dengan desktop; sesudah terpasang, aplikasi HP menawarkan update otomatis dari rilis repo ini.
 
 > **Windows first-launch tip**: Because this open-source build is not yet signed with a commercial EV certificate, Windows SmartScreen may appear on first run — click **"More info" → "Run anyway"** to proceed.
 

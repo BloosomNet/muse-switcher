@@ -1,6 +1,6 @@
 [package]
 name = "muse-switcher"
-version = "1.7.20"
+version = "1.7.21"
 description = "Muse Switcher: klien Windows native yang ringan untuk Meta Muse (muse.ai), ganti akun terisolasi, kolaborasi grup multi-akun, dan manajemen plugin/Skill"
 authors = ["lucaisgrowing"]
 edition = "2021"
@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2.12", features = ["unstable", "tray-icon", "image-png"] }
+tauri = { version = "2.13", features = ["unstable", "tray-icon", "image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "rt-multi-thread", "macros", "time", "net", "io-util", "process"] }

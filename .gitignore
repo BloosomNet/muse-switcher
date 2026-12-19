@@ -11,3 +11,10 @@ icons/AppIcon.iconset/
 icons/dmg-bg.png
 windows/src-tauri/target/
 dist-windows/
+dist-android/
+android/keystore/
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
+*.keystore

@@ -185,6 +185,27 @@ export interface MuseDesktopApi {
   importEncryptedBackup: (
     passphrase: string
   ) => Promise<{ snapshot: ManagerSnapshot; summary: SyncImportSummary | null }>;
+  importAccountsFromHp: (
+    passphrase: string,
+    conflictMode: "overwrite" | "skip"
+  ) => Promise<{
+    snapshot: ManagerSnapshot;
+    cancelled: boolean;
+    summary: {
+      added: number;
+      overwritten: number;
+      skipped: number;
+      failed: number;
+      noCookieAccountNames: string[];
+      accounts: Array<{
+        alias: string;
+        status: "added" | "overwritten" | "skipped" | "failed";
+        cookieCount: number;
+        hasCookies: boolean;
+        message: string | null;
+      }>;
+    } | null;
+  }>;
   importLegacyChromeExport: () => Promise<{ snapshot: ManagerSnapshot; imported: number }>;
   testWebDav: (cfg: WebDavConfig) => Promise<WebDavTestResult>;
   pushWebDav: (cfg: WebDavConfig, passphrase: string) => Promise<WebDavPushResult>;
@@ -341,6 +362,8 @@ export function createNativeMuseApi(): MuseDesktopApi {
     exportAllSessions: (passphrase, accountIds) =>
       invoke("exportAllSessions", { passphrase, accountIds }),
     importEncryptedBackup: (passphrase) => invoke("importEncryptedBackup", passphrase),
+    importAccountsFromHp: (passphrase, conflictMode) =>
+      invoke("importAccountsFromHp", { passphrase, conflictMode }),
     importLegacyChromeExport: () => invoke("importLegacyChromeExport"),
     testWebDav: (cfg) => invoke("testWebDav", cfg),
     pushWebDav: (cfg, passphrase) => invoke("pushWebDav", cfg, passphrase),

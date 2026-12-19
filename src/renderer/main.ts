@@ -238,6 +238,11 @@ let vpnConfigDraft: string | null = null;
 let exportPassphrase = "";
 let exportPassphraseRepeat = "";
 let exportSessionsSummary = "";
+// Impor akun dari HP: kata sandi file, pilihan konflik nama sama, laporan.
+let importHpPassphrase = "";
+let importHpConflictMode: "overwrite" | "skip" = "overwrite";
+let importHpSummary = "";
+let importHpReport: string[] = [];
 
 const AVATAR_GRADIENTS = [
   "linear-gradient(135deg, #0058d6, #2589ff)",
@@ -1891,6 +1896,47 @@ function renderSyncStage(): string {
               <button class="btn primary" id="btn-export-sessions" ${exportAccounts.length === 0 ? "disabled" : ""}>${ICO.download} Ekspor Akun untuk HP</button>
             </div>
             ${exportSessionsSummary ? `<div class="notice-bar" style="margin:0">${esc(exportSessionsSummary)}</div>` : ""}
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-card-title">${ICO.lock} Impor Akun dari HP (.musebackup)</div>
+            <div class="panel-card-desc">Pilih file .musebackup hasil ekspor aplikasi HP, semua akun di dalamnya dimasukkan sekaligus dan sesi masuknya (cookie, termasuk HttpOnly) dipasang ke profil tiap akun di desktop ini, jadi langsung login tanpa masuk manual. Akun yang nama, id, atau emailnya sama dengan akun yang sudah ada mengikuti pilihan di bawah.</div>
+            <div class="notice-bar error" style="margin:0">File ini sama sensitifnya dengan kunci semua akun di dalamnya: siapa pun yang punya file ini dan kata sandinya bisa masuk sebagai akun-akun itu. Jangan kirim lewat chat, dan jangan berikan kata sandinya ke siapa pun.</div>
+            <div class="field">
+              <label>Kata sandi file dari HP</label>
+              <input id="import-hp-passphrase" class="input" type="password" placeholder="Kata sandi saat ekspor di HP…" value="${esc(importHpPassphrase)}" />
+            </div>
+            <div class="field">
+              <label>Kalau ada akun bernama sama</label>
+              <label style="display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--border);border-radius:10px;cursor:pointer">
+                <input type="radio" name="import-hp-conflict" value="overwrite" ${importHpConflictMode === "overwrite" ? "checked" : ""} />
+                <span style="flex:1;min-width:0">
+                  <span style="display:block;font-weight:600">Timpa akun bernama sama</span>
+                  <span class="hint-text" style="display:block">Akun lama tetap dipakai, sesi masuknya diganti sesi dari HP.</span>
+                </span>
+              </label>
+              <label style="display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--border);border-radius:10px;cursor:pointer">
+                <input type="radio" name="import-hp-conflict" value="skip" ${importHpConflictMode === "skip" ? "checked" : ""} />
+                <span style="flex:1;min-width:0">
+                  <span style="display:block;font-weight:600">Lewati akun bernama sama</span>
+                  <span class="hint-text" style="display:block">Akun lama tidak disentuh; hanya akun baru yang dimasukkan.</span>
+                </span>
+              </label>
+            </div>
+            <div class="field-row">
+              <button class="btn primary" id="btn-import-hp">${ICO.upload} Impor Akun dari HP</button>
+            </div>
+            ${importHpSummary ? `<div class="notice-bar" style="margin:0">${esc(importHpSummary)}</div>` : ""}
+            ${
+              importHpReport.length > 0
+                ? `<div style="display:flex;flex-direction:column;gap:6px">${importHpReport
+                    .map(
+                      (line) =>
+                        `<div class="hint-text" style="padding:7px 10px;border:1px solid var(--border);border-radius:10px">${esc(line)}</div>`
+                    )
+                    .join("")}</div>`
+                : ""
+            }
           </div>
 
           <div class="panel-card">
@@ -4388,6 +4434,63 @@ function bindEvents(): void {
       showToast(
         `${res.cookieAccountCount} dari ${res.accountCount} akun diekspor terenkripsi untuk HP.`
       );
+      render();
+    });
+  });
+  const importHpPassInp = document.getElementById(
+    "import-hp-passphrase"
+  ) as HTMLInputElement | null;
+  if (importHpPassInp) {
+    importHpPassInp.addEventListener("input", () => {
+      importHpPassphrase = importHpPassInp.value;
+    });
+  }
+  document
+    .querySelectorAll<HTMLInputElement>('input[name="import-hp-conflict"]')
+    .forEach((el) => {
+      el.addEventListener("change", () => {
+        importHpConflictMode = el.value === "skip" ? "skip" : "overwrite";
+      });
+    });
+  document.getElementById("btn-import-hp")?.addEventListener("click", () => {
+    if (importHpPassphrase.length < 4) {
+      showToast("Masukkan kata sandi file dari HP dulu.", true);
+      return;
+    }
+    void runAction(async () => {
+      const res = await api.importAccountsFromHp(importHpPassphrase, importHpConflictMode);
+      // Kata sandi tidak disimpan sesudah impor.
+      importHpPassphrase = "";
+      if (res.cancelled || !res.summary) {
+        importHpSummary = "";
+        importHpReport = [];
+        showToast("Impor dibatalkan, tidak ada akun yang dimasukkan.");
+        render();
+        return;
+      }
+      const s = res.summary;
+      const statusLabel: Record<string, string> = {
+        added: "masuk",
+        overwritten: "ditimpa",
+        skipped: "dilewati",
+        failed: "gagal",
+      };
+      importHpReport = s.accounts.map((a) => {
+        const cookieInfo =
+          a.status === "added" || a.status === "overwritten"
+            ? a.hasCookies
+              ? ` · ${a.cookieCount} cookie terpasang`
+              : " · tanpa cookie"
+            : "";
+        const msg = a.message ? ` · ${a.message}` : "";
+        return `${a.alias}: ${statusLabel[a.status] || a.status}${cookieInfo}${msg}`;
+      });
+      const kosong =
+        s.noCookieAccountNames.length > 0
+          ? ` Akun tanpa cookie (perlu masuk manual): ${s.noCookieAccountNames.join(", ")}.`
+          : "";
+      importHpSummary = `Impor dari HP selesai: ${s.added} masuk, ${s.overwritten} ditimpa, ${s.skipped} dilewati, ${s.failed} gagal.${kosong}`;
+      showToast(importHpSummary, s.failed > 0);
       render();
     });
   });

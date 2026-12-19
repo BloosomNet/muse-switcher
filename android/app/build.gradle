@@ -1,0 +1,59 @@
+plugins { id "com.android.application" }
+
+// Tanda tangan TETAP untuk semua build (debug dan release), supaya update
+// menimpa aplikasi terpasang selalu bisa. Keystore + kata sandinya ada di
+// ../keystore/ (chmod 600, masuk .gitignore, JANGAN commit ke repo publik).
+// CI harus memakai keystore yang sama lewat secret, kalau tidak sertifikatnya
+// beda dan update di HP user gagal terpasang.
+// Di repo desktop (folder android/), workflow rilis memulihkan keystore dari
+// secret ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD /
+// ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD; bila secret belum diatur job CI
+// gagal tertutup sebelum build. Bila keystore tidak ada di build LOKAL,
+// build jatuh ke tanda tangan debug bawaan: APK bisa dipasang segar, tapi
+// tidak bisa menimpa APK bertanda tangan keystore tetap.
+def keystorePropsFile = rootProject.file("keystore/keystore.properties")
+def keystoreProps = new Properties()
+def hasKeystore = keystorePropsFile.exists() &&
+        rootProject.file("keystore/muse-switcher-hp.keystore").exists()
+if (hasKeystore) {
+    keystoreProps.load(new FileInputStream(keystorePropsFile))
+}
+
+android {
+    namespace "id.my.bloosomnet.museswitcher"
+    compileSdk 34
+    defaultConfig {
+        applicationId "id.my.bloosomnet.museswitcher"
+        minSdk 26
+        targetSdk 34
+        // Versi APK disamakan dengan desktop mulai 1.7.21.
+        // versionCode = mayor*10000 + minor*100 + patch, selalu naik.
+        versionCode 10721
+        versionName "1.7.21"
+    }
+    signingConfigs {
+        tetap {
+            if (hasKeystore) {
+                storeFile rootProject.file("keystore/muse-switcher-hp.keystore")
+                storePassword keystoreProps["storePassword"]
+                keyAlias keystoreProps["keyAlias"]
+                keyPassword keystoreProps["keyPassword"]
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (hasKeystore) signingConfig signingConfigs.tetap
+        }
+        release {
+            minifyEnabled false
+            if (hasKeystore) signingConfig signingConfigs.tetap
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+// Dependensi lokal (Gradle di VM ini tidak tembus proxy untuk dl.google.com):
+// androidx.webkit 1.11.0 + annotation 1.2.0 + core 1.1.0, diunduh dari dl.google.com.
+dependencies {
+    implementation files("libs/webkit-1.11.0.aar", "libs/core-1.1.0.aar", "libs/annotation-1.2.0.jar")
+}
