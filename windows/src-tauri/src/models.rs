@@ -468,6 +468,32 @@ impl VpnKanadaState {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct VpnConfigState {
+  pub running: bool,
+  pub busy: bool,
+  pub message: String,
+  pub exit_ip: Option<String>,
+  pub proxy_url: String,
+  pub has_config: bool,
+  pub label: Option<String>,
+}
+
+impl VpnConfigState {
+  pub fn idle() -> Self {
+    Self {
+      running: false,
+      busy: false,
+      message: "VPN Config mati.".into(),
+      exit_ip: None,
+      proxy_url: "socks5://127.0.0.1:11081".into(),
+      has_config: false,
+      label: None,
+    }
+  }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RelayState {
   pub running: bool,
   pub port: u16,
@@ -525,6 +551,10 @@ pub struct AppSettings {
   pub auto_check_updates: bool,
   #[serde(default)]
   pub relay: RelayConfig,
+  /// Link config VPN tempelan user (vless/vmess/trojan/ss). Rahasia user,
+  /// hanya di penyimpanan lokal aplikasi, jangan dilog/dikirim ke mana pun.
+  #[serde(default)]
+  pub vpn_config_link: String,
 }
 
 fn default_system() -> String {
@@ -556,6 +586,7 @@ impl Default for AppSettings {
       webdav: WebDavConfig::default(),
       auto_check_updates: true,
       relay: RelayConfig::default(),
+      vpn_config_link: String::new(),
     }
   }
 }
@@ -701,6 +732,7 @@ pub struct ManagerSnapshot {
   pub downloads: Vec<DownloadItemRecord>,
   pub relay_state: RelayState,
   pub vpn_kanada_state: VpnKanadaState,
+  pub vpn_config_state: VpnConfigState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

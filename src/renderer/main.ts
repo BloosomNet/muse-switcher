@@ -234,6 +234,7 @@ let groupDraftInput = "";
 let syncPassphrase = "";
 // Ekspor akun untuk HP: null = semua akun tercentang (bawaan).
 let exportSelectedAccountIds: Set<string> | null = null;
+let vpnConfigDraft: string | null = null;
 let exportPassphrase = "";
 let exportPassphraseRepeat = "";
 let exportSessionsSummary = "";
@@ -771,6 +772,18 @@ function renderTopBar(): string {
             ? esc(vpn.message)
             : "Nyalakan VPN Kanada, akun berproxy socks5://127.0.0.1:11080 langsung jalan";
           return `<button class="update-pill ${vpn?.running ? "vpn-on" : ""}" id="btn-toggle-vpn-kanada" data-no-drag="1" title="${title}">${label}</button>`;
+        })()}
+        ${(() => {
+          const vc = snapshot.vpnConfigState;
+          const label = vc?.busy
+            ? "VPN Config…"
+            : vc?.running
+              ? `VPN Config nyala${vc.exitIp ? ` · ${esc(vc.exitIp)}` : ""}`
+              : "VPN Config";
+          const title = vc?.message
+            ? esc(vc.message)
+            : "VPN dari config tempelanmu (vless/vmess/trojan/ss), pintu lokal socks5://127.0.0.1:11081. Atur di Pengaturan.";
+          return `<button class="update-pill ${vc?.running ? "vpn-on" : ""}" id="btn-toggle-vpn-config" data-no-drag="1" title="${title}">${label}</button>`;
         })()}
         ${updateBtnHtml}
         ${snapshot.accounts.length > 1 ? `<button class="top-icon-btn ${isSplitViewActive() ? "active" : ""}" id="btn-toggle-split-view" data-no-drag="1" title="${bi(`Layar terpisah dua akun (${modKeyLabel()}⇧\\)`, `Split View (${modKeyLabel()}Shift+\\)`)}">${ICO.columns}</button>` : ""}
@@ -1981,6 +1994,22 @@ function renderSettingsStage(): string {
           </div>
 
           <div class="panel-card">
+            <div class="panel-card-title">${ICO.lock} VPN Config (tempel config sendiri)</div>
+            <div class="panel-card-desc">Tempel link config VPN dari sumbermu, mis. vpnlk.online: vless://, vmess://, trojan://, atau ss://. Aplikasi menjalankannya jadi pintu lokal socks5://127.0.0.1:11081. Di form akun, klik "Pakai VPN Config" supaya akun itu lewat VPN ini. Config tersimpan hanya di komputer ini.</div>
+            <div class="notice-bar error" style="margin:0">Server gratis itu milik orang asing dan dipakai bersama. Jangan pakai untuk perbankan atau hal sensitif, dan jangan bagikan config-mu ke siapa pun.</div>
+            <div class="field">
+              <label>Link config VPN</label>
+              <textarea id="vpn-config-link" class="textarea mono" rows="3" placeholder="Tempel link vless:// / vmess:// / trojan:// / ss:// di sini">${esc(vpnConfigDraft ?? snapshot.settings.vpnConfigLink ?? "")}</textarea>
+            </div>
+            <div class="field-row">
+              <button class="btn sm primary" id="btn-start-vpn-config" ${snapshot.vpnConfigState?.busy ? "disabled" : ""}>${snapshot.vpnConfigState?.busy ? "Menyalakan…" : "Simpan & Nyalakan VPN Config"}</button>
+              <button class="btn sm" id="btn-stop-vpn-config" ${snapshot.vpnConfigState?.running ? "" : "disabled"}>Matikan</button>
+              ${snapshot.vpnConfigState?.label ? `<span class="hint-text">Config tersimpan: ${esc(snapshot.vpnConfigState.label)}</span>` : ""}
+            </div>
+            ${snapshot.vpnConfigState?.message ? `<div class="hint-text">${esc(snapshot.vpnConfigState.message)}</div>` : ""}
+          </div>
+
+          <div class="panel-card">
             <div class="panel-card-title">Umum & jaga aktif</div>
             <div class="toggle-row">
               <div>
@@ -2515,6 +2544,7 @@ function renderModal(): string {
                 <input id="m-acc-proxy" class="input" placeholder="Kosongkan untuk mengikuti Proxy sistem" value="${esc(modal.proxyUrl)}" />
                 <button class="btn sm" id="btn-test-proxy">Uji koneksi</button>
                 <button class="btn sm" id="btn-use-vpn-kanada" title="Isi proxy VPN Kanada; nyalakan tombol VPN Kanada di bar atas">Pakai VPN Kanada</button>
+                <button class="btn sm" id="btn-use-vpn-config" title="Isi proxy VPN Config; tempel config dan nyalakan di Pengaturan">Pakai VPN Config</button>
               </div>
               ${modal.proxyTestMsg ? `<div class="hint-text">${esc(modal.proxyTestMsg)}</div>` : ""}
             </div>
@@ -3272,6 +3302,26 @@ function bindEvents(): void {
 
   document.getElementById("btn-toggle-vpn-kanada")?.addEventListener("click", () => {
     void runAction(() => api.toggleVpnKanada());
+  });
+
+  document.getElementById("btn-toggle-vpn-config")?.addEventListener("click", () => {
+    if (!snapshot?.vpnConfigState?.running && !snapshot?.vpnConfigState?.hasConfig) {
+      void runAction(() => api.setSection("settings"));
+      return;
+    }
+    void runAction(() => api.toggleVpnConfig());
+  });
+
+  document.getElementById("vpn-config-link")?.addEventListener("input", (e) => {
+    vpnConfigDraft = (e.target as HTMLTextAreaElement).value;
+  });
+  document.getElementById("btn-start-vpn-config")?.addEventListener("click", () => {
+    const link = (document.getElementById("vpn-config-link") as HTMLTextAreaElement | null)?.value || "";
+    vpnConfigDraft = link;
+    void runAction(() => api.startVpnConfig(link));
+  });
+  document.getElementById("btn-stop-vpn-config")?.addEventListener("click", () => {
+    void runAction(() => api.stopVpnConfig());
   });
 
   document.getElementById("btn-toggle-theme")?.addEventListener("click", () => {
@@ -4585,6 +4635,13 @@ function bindEvents(): void {
       if (input) input.value = "socks5://127.0.0.1:11080";
       m.proxyUrl = "socks5://127.0.0.1:11080";
       m.proxyTestMsg = "Proxy VPN Kanada terisi. Nyalakan tombol VPN Kanada di bar atas, lalu Tes Koneksi.";
+      render();
+    });
+    document.getElementById("btn-use-vpn-config")?.addEventListener("click", () => {
+      const input = document.getElementById("m-acc-proxy") as HTMLInputElement | null;
+      if (input) input.value = "socks5://127.0.0.1:11081";
+      m.proxyUrl = "socks5://127.0.0.1:11081";
+      m.proxyTestMsg = "Proxy VPN Config terisi. Tempel config dan nyalakan VPN Config di Pengaturan, lalu Tes Koneksi.";
       render();
     });
     document.getElementById("btn-test-proxy")?.addEventListener("click", () => {

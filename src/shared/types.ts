@@ -273,6 +273,16 @@ export interface VpnKanadaState {
   proxyUrl: string;
 }
 
+export interface VpnConfigState {
+  running: boolean;
+  busy: boolean;
+  message: string;
+  exitIp: string | null;
+  proxyUrl: string;
+  hasConfig: boolean;
+  label: string | null;
+}
+
 export interface RelayState {
   running: boolean;
   port: number;
@@ -300,6 +310,7 @@ export interface AppSettings {
   webdav: WebDavConfig;
   autoCheckUpdates?: boolean;
   relay?: RelayConfig;
+  vpnConfigLink?: string;
 }
 
 export type UpdateStatusKind =
@@ -418,4 +429,5 @@ export interface ManagerSnapshot {
   downloads?: DownloadItemRecord[];
   relayState?: RelayState;
   vpnKanadaState?: VpnKanadaState;
+  vpnConfigState?: VpnConfigState;
 }

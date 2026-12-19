@@ -6,6 +6,7 @@ mod muse_scripts;
 mod relay;
 mod updater;
 mod vpn;
+mod vpn_config;
 
 use manager::AppManager;
 use serde_json::Value;
@@ -75,6 +76,7 @@ pub fn run() {
           }
           "tray_quit" => {
             vpn::shutdown();
+            vpn_config::shutdown();
             QUIT_REQUESTED.store(true, Ordering::SeqCst);
             app_handle.exit(0);
           }
@@ -174,6 +176,7 @@ pub fn run() {
     .run(|_, event| {
       if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
         vpn::shutdown();
+            vpn_config::shutdown();
       }
     });
 }

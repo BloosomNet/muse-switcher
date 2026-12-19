@@ -22,6 +22,7 @@ use crate::models::{
 };
 use crate::muse_scripts;
 use crate::vpn;
+use crate::vpn_config;
 use crate::updater::{download_and_launch_windows_installer, fetch_latest_github_release};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -205,6 +206,13 @@ impl AppManager {
       downloads: st.downloads.clone(),
       relay_state: st.relay_state.clone(),
       vpn_kanada_state: vpn::status(),
+      vpn_config_state: {
+        let mut vc = vpn_config::status();
+        let link = &st.store.settings.vpn_config_link;
+        vc.has_config = !link.trim().is_empty();
+        vc.label = vpn_config::describe(link);
+        vc
+      },
     }
   }
 
@@ -1604,6 +1612,67 @@ impl AppManager {
           st.user_data_dir.clone()
         };
         let state = vpn::toggle(&data_dir).await;
+        {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(state.message.clone());
+        }
+        Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap())
+      }
+
+      "startVpnConfig" => {
+        let link = arg0.as_str().unwrap_or("").trim().to_string();
+        if link.is_empty() {
+          let mut st = self.inner.lock().await;
+          st.notice = Some("Tempel dulu link config-nya (vless://, vmess://, trojan://, atau ss://).".into());
+          return Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap());
+        }
+        if let Err(e) = vpn_config::parse_config(&link) {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(e);
+          return Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap());
+        }
+        let data_dir = {
+          let mut st = self.inner.lock().await;
+          st.store.settings.vpn_config_link = link.clone();
+          save_store_atomic(&st.store, &st.store_path);
+          st.user_data_dir.clone()
+        };
+        let state = vpn_config::start(&data_dir, &link).await;
+        {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(state.message.clone());
+        }
+        Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap())
+      }
+
+      "stopVpnConfig" => {
+        let state = vpn_config::stop();
+        {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(state.message.clone());
+        }
+        Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap())
+      }
+
+      "toggleVpnConfig" => {
+        if vpn_config::status().running {
+          let state = vpn_config::stop();
+          {
+            let mut st = self.inner.lock().await;
+            st.notice = Some(state.message.clone());
+          }
+          return Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap());
+        }
+        let (link, data_dir) = {
+          let st = self.inner.lock().await;
+          (st.store.settings.vpn_config_link.clone(), st.user_data_dir.clone())
+        };
+        if link.trim().is_empty() {
+          let mut st = self.inner.lock().await;
+          st.notice = Some("Belum ada config tersimpan. Buka Pengaturan, tempel link config VPN (mis. dari vpnlk.online), lalu Nyalakan.".into());
+          return Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap());
+        }
+        let state = vpn_config::start(&data_dir, &link).await;
         {
           let mut st = self.inner.lock().await;
           st.notice = Some(state.message.clone());

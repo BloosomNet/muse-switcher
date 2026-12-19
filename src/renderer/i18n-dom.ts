@@ -37,6 +37,18 @@ const EXACT_PHRASES: Record<string, string> = {
     "Turn on Canada VPN; accounts with socks5://127.0.0.1:11080 proxy work right away",
   "Proxy VPN Kanada terisi. Nyalakan tombol VPN Kanada di bar atas, lalu Tes Koneksi.":
     "Canada VPN proxy filled. Turn on the Canada VPN button in the top bar, then Test Connection.",
+  "Pakai VPN Config": "Use Config VPN",
+  "Isi proxy VPN Config; tempel config dan nyalakan di Pengaturan":
+    "Fill Config VPN proxy; paste a config and turn it on in Settings",
+  "Proxy VPN Config terisi. Tempel config dan nyalakan VPN Config di Pengaturan, lalu Tes Koneksi.":
+    "Config VPN proxy filled. Paste a config and turn on Config VPN in Settings, then Test Connection.",
+  "VPN Config (tempel config sendiri)": "Config VPN (paste your own config)",
+  "Link config VPN": "VPN config link",
+  "Simpan & Nyalakan VPN Config": "Save & Turn On Config VPN",
+  "Menyalakan…": "Turning on…",
+  "Matikan": "Turn Off",
+  "Tempel link vless:// / vmess:// / trojan:// / ss:// di sini":
+    "Paste a vless:// / vmess:// / trojan:// / ss:// link here",
 
   // Sidebar & account cards
   "Filter akun / email / tag…": "Filter accounts / email / tags…",
@@ -599,6 +611,8 @@ const REGEX_RULES: Array<[RegExp, string]> = [
   [/^"(.+)" diisi ke kotak input Muse$/, 'Inserted "$1" into composer'],
   [/^VPN Kanada nyala · (.+)$/, "Canada VPN on · $1"],
   [/^VPN Kanada nyala$/, "Canada VPN on"],
+  [/^VPN Config nyala · (.+)$/, "Config VPN on · $1"],
+  [/^VPN Config nyala$/, "Config VPN on"],
   [/^Diekspor:?\s*(.+)$/, "Exported $1"],
 ];
 
