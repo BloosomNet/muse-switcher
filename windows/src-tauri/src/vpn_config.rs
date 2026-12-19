@@ -27,42 +27,59 @@ const XRAY_ZIP_URL: &str =
 const XRAY_DGST_URL: &str =
   "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip.dgst";
 
-struct VpnConfigInner {
+pub const GLOBAL_KEY: &str = "global";
+pub const ACCOUNT_PORT_START: u16 = 11082;
+
+struct Instance {
   child: Option<tokio::process::Child>,
   state: VpnConfigState,
+  stderr: Vec<String>,
+  port: u16,
 }
 
-fn inner() -> &'static Mutex<VpnConfigInner> {
-  static CELL: OnceLock<Mutex<VpnConfigInner>> = OnceLock::new();
-  CELL.get_or_init(|| {
-    Mutex::new(VpnConfigInner {
-      child: None,
-      state: VpnConfigState::idle(),
-    })
-  })
+fn instances() -> &'static Mutex<HashMap<String, Instance>> {
+  static CELL: OnceLock<Mutex<HashMap<String, Instance>>> = OnceLock::new();
+  CELL.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn last_stderr() -> &'static Mutex<Vec<String>> {
-  static CELL: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-  CELL.get_or_init(|| Mutex::new(Vec::new()))
+fn idle_state(key: &str, port: u16) -> VpnConfigState {
+  let mut st = VpnConfigState::idle();
+  st.proxy_url = format!("socks5://127.0.0.1:{port}");
+  st.port = Some(port);
+  st.account_id = if key == GLOBAL_KEY { None } else { Some(key.to_string()) };
+  st
 }
 
 pub fn status() -> VpnConfigState {
-  let mut g = inner().lock().unwrap();
-  if let Some(child) = g.child.as_mut() {
+  status_for(GLOBAL_KEY, LOCAL_PORT)
+}
+
+pub fn status_for(key: &str, port: u16) -> VpnConfigState {
+  let mut g = instances().lock().unwrap();
+  let inst = g.entry(key.to_string()).or_insert_with(|| Instance {
+    child: None,
+    state: idle_state(key, port),
+    stderr: Vec::new(),
+    port,
+  });
+  if inst.port != port && inst.child.is_none() {
+    inst.port = port;
+    inst.state = idle_state(key, port);
+  }
+  if let Some(child) = inst.child.as_mut() {
     if let Ok(Some(_)) = child.try_wait() {
-      g.child = None;
-      g.state.running = false;
-      g.state.exit_ip = None;
-      let tail = last_stderr().lock().unwrap().join("\n");
-      g.state.message = if tail.trim().is_empty() {
+      inst.child = None;
+      inst.state.running = false;
+      inst.state.exit_ip = None;
+      let tail = inst.stderr.join("\n");
+      inst.state.message = if tail.trim().is_empty() {
         "VPN Config berhenti. Servernya mungkin mati, coba config lain.".into()
       } else {
         format!("VPN Config berhenti. {}", explain_xray_error(&tail))
       };
     }
   }
-  g.state.clone()
+  inst.state.clone()
 }
 
 /// Terjemahkan error Xray jadi pesan aman: tanpa config, UUID, password,
@@ -113,13 +130,22 @@ fn explain_xray_error(raw: &str) -> String {
   }
 }
 
-fn set_state(running: bool, busy: bool, message: &str, exit_ip: Option<String>) {
-  let mut g = inner().lock().unwrap();
-  g.state.running = running;
-  g.state.busy = busy;
-  g.state.message = message.to_string();
-  g.state.exit_ip = exit_ip;
-  g.state.proxy_url = VPN_CONFIG_PROXY_URL.to_string();
+fn set_state(key: &str, port: u16, running: bool, busy: bool, message: &str, exit_ip: Option<String>) {
+  let mut g = instances().lock().unwrap();
+  let inst = g.entry(key.to_string()).or_insert_with(|| Instance {
+    child: None,
+    state: idle_state(key, port),
+    stderr: Vec::new(),
+    port,
+  });
+  inst.port = port;
+  inst.state.running = running;
+  inst.state.busy = busy;
+  inst.state.message = message.to_string();
+  inst.state.exit_ip = exit_ip;
+  inst.state.proxy_url = format!("socks5://127.0.0.1:{port}");
+  inst.state.port = Some(port);
+  inst.state.account_id = if key == GLOBAL_KEY { None } else { Some(key.to_string()) };
 }
 
 // ---------- Parser config ----------
@@ -479,13 +505,13 @@ fn usable_flow(
   }
 }
 
-fn wrap_xray_config(outbound: Value) -> Value {
+fn wrap_xray_config(outbound: Value, port: u16) -> Value {
   json!({
     "log": { "loglevel": "warning" },
     "inbounds": [{
       "tag": "socks-in",
       "listen": "127.0.0.1",
-      "port": LOCAL_PORT,
+      "port": port,
       "protocol": "socks",
       "settings": { "auth": "noauth", "udp": true }
     }],
@@ -524,15 +550,19 @@ fn extract_link(text: &str) -> Option<String> {
 }
 
 pub fn parse_config(text: &str) -> Result<ParsedConfig, String> {
+  parse_config_port(text, LOCAL_PORT)
+}
+
+pub fn parse_config_port(text: &str, port: u16) -> Result<ParsedConfig, String> {
   let link = extract_link(text).ok_or(
     "Config tidak dikenali. Tempel link vless://, vmess://, trojan://, atau ss:// (mis. dari vpnlk.online).",
   )?;
   let (scheme, rest) = link.split_once("://").unwrap();
   match scheme.to_lowercase().as_str() {
-    "vmess" => parse_vmess(rest),
-    "vless" => parse_vless(rest),
-    "trojan" => parse_trojan(rest),
-    "ss" => parse_ss(rest),
+    "vmess" => parse_vmess(rest, port),
+    "vless" => parse_vless(rest, port),
+    "trojan" => parse_trojan(rest, port),
+    "ss" => parse_ss(rest, port),
     _ => Err("Config tidak dikenali.".into()),
   }
 }
@@ -542,7 +572,7 @@ pub fn describe(text: &str) -> Option<String> {
   parse_config(text).ok().map(|p| p.label)
 }
 
-fn parse_vmess(rest: &str) -> Result<ParsedConfig, String> {
+fn parse_vmess(rest: &str, local_port: u16) -> Result<ParsedConfig, String> {
   let body = rest.split('#').next().unwrap_or(rest);
   let decoded = b64_decode_flex(body)
     .ok_or("Config VMess tidak valid: isinya bukan base64 yang terbaca.")?;
@@ -610,12 +640,12 @@ fn parse_vmess(rest: &str) -> Result<ParsedConfig, String> {
         "users": [{ "id": id, "alterId": alter_id, "security": scy }]
       }]},
       "streamSettings": stream.value
-    })),
+    }), local_port),
     notes: stream.notes,
   })
 }
 
-fn parse_vless(rest: &str) -> Result<ParsedConfig, String> {
+fn parse_vless(rest: &str, local_port: u16) -> Result<ParsedConfig, String> {
   let p = split_link(rest)?;
   if !is_uuid(&p.userinfo) {
     return Err("Config VLESS tidak valid: UUID tidak terbaca.".into());
@@ -677,12 +707,12 @@ fn parse_vless(rest: &str) -> Result<ParsedConfig, String> {
         "users": [Value::Object(user)]
       }]},
       "streamSettings": stream.value
-    })),
+    }), local_port),
     notes,
   })
 }
 
-fn parse_trojan(rest: &str) -> Result<ParsedConfig, String> {
+fn parse_trojan(rest: &str, local_port: u16) -> Result<ParsedConfig, String> {
   let p = split_link(rest)?;
   if p.userinfo.is_empty() {
     return Err("Config Trojan tidak valid: password kosong.".into());
@@ -736,7 +766,7 @@ fn parse_trojan(rest: &str) -> Result<ParsedConfig, String> {
       "protocol": "trojan",
       "settings": { "servers": [Value::Object(server)] },
       "streamSettings": stream.value
-    })),
+    }), local_port),
     notes,
   })
 }
@@ -751,7 +781,7 @@ const SS_METHODS: &[&str] = &[
   "2022-blake3-chacha20-poly1305",
 ];
 
-fn parse_ss(rest: &str) -> Result<ParsedConfig, String> {
+fn parse_ss(rest: &str, local_port: u16) -> Result<ParsedConfig, String> {
   // Bentuk SIP002: ss://base64(method:pass)@host:port?plugin=..#nama
   // Bentuk lama:   ss://base64(method:pass@host:port)#nama
   let (main, name) = match rest.split_once('#') {
@@ -830,7 +860,7 @@ fn parse_ss(rest: &str) -> Result<ParsedConfig, String> {
         "method": method,
         "password": password
       }]}
-    })),
+    }), local_port),
     notes: Vec::new(),
   })
 }
@@ -950,8 +980,8 @@ async fn ensure_xray(dir: &Path) -> Result<PathBuf, String> {
   Ok(exe)
 }
 
-async fn check_exit_ip() -> Option<String> {
-  let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{LOCAL_PORT}")).ok()?;
+async fn check_exit_ip(port: u16) -> Option<String> {
+  let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).ok()?;
   let client = reqwest::Client::builder()
     .proxy(proxy)
     .timeout(Duration::from_secs(20))
@@ -976,60 +1006,81 @@ async fn check_exit_ip() -> Option<String> {
 }
 
 pub async fn start(data_dir: &Path, link: &str) -> VpnConfigState {
-  if status().running {
-    stop();
+  start_for(data_dir, GLOBAL_KEY, link, LOCAL_PORT).await
+}
+
+pub async fn start_for(data_dir: &Path, key: &str, link: &str, port: u16) -> VpnConfigState {
+  if status_for(key, port).running {
+    stop_for(key, port);
+    tokio::time::sleep(Duration::from_millis(300)).await;
   }
-  let parsed = match parse_config(link) {
+  let parsed = match parse_config_port(link, port) {
     Ok(p) => p,
     Err(e) => {
-      set_state(false, false, &e, None);
-      return status();
+      set_state(key, port, false, false, &e, None);
+      return status_for(key, port);
     }
   };
-  match std::net::TcpListener::bind(("127.0.0.1", LOCAL_PORT)) {
+  match std::net::TcpListener::bind(("127.0.0.1", port)) {
     Ok(listener) => drop(listener),
     Err(_) => {
       set_state(
+        key,
+        port,
         false,
         false,
-        "Port 11081 sudah dipakai program lain. Tutup dulu program itu, lalu coba lagi.",
+        &format!("Port {port} sudah dipakai program lain. Tutup dulu program itu, lalu coba lagi."),
         None,
       );
-      return status();
+      return status_for(key, port);
     }
   }
   set_state(
+    key,
+    port,
     false,
     true,
     "Menyalakan VPN Config… (unduhan pertama Xray-core bisa agak lama)",
     None,
   );
-  match start_inner(data_dir, &parsed).await {
+  match start_inner(data_dir, key, port, &parsed).await {
     Ok(ip) => {
       let mut msg = match &ip {
-        Some(ip) => format!("VPN Config nyala ({}). IP keluar: {ip}", parsed.label),
+        Some(ip) => format!(
+          "VPN Config nyala ({}) di port {port}. IP keluar: {ip}",
+          parsed.label
+        ),
         None => format!(
-          "VPN Config nyala ({}), tapi cek IP keluar belum berhasil. Servernya mungkin lambat atau mati.",
+          "VPN Config nyala ({}) di port {port}, tapi cek IP keluar belum berhasil. Servernya mungkin lambat atau mati.",
           parsed.label
         ),
       };
       if !parsed.notes.is_empty() {
         msg = format!("{msg} Catatan: {}", parsed.notes.join(" "));
       }
-      set_state(true, false, &msg, ip);
+      set_state(key, port, true, false, &msg, ip);
     }
     Err(e) => {
-      shutdown();
-      set_state(false, false, &e, None);
+      kill_instance(key);
+      set_state(key, port, false, false, &e, None);
     }
   }
-  status()
+  status_for(key, port)
 }
 
-async fn start_inner(data_dir: &Path, parsed: &ParsedConfig) -> Result<Option<String>, String> {
+async fn start_inner(
+  data_dir: &Path,
+  key: &str,
+  port: u16,
+  parsed: &ParsedConfig,
+) -> Result<Option<String>, String> {
   let dir = data_dir.join("vpn-config");
   let exe = ensure_xray(&dir).await?;
-  let config_path = dir.join("config.json");
+  let safe_key: String = key
+    .chars()
+    .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+    .collect();
+  let config_path = dir.join(format!("config-{safe_key}.json"));
   std::fs::write(
     &config_path,
     serde_json::to_string_pretty(&parsed.xray_json).unwrap_or_default(),
@@ -1073,7 +1124,12 @@ async fn start_inner(data_dir: &Path, parsed: &ParsedConfig) -> Result<Option<St
     }
   }
 
-  last_stderr().lock().unwrap().clear();
+  {
+    let mut g = instances().lock().unwrap();
+    if let Some(inst) = g.get_mut(key) {
+      inst.stderr.clear();
+    }
+  }
   let mut cmd = tokio::process::Command::new(&exe);
   cmd.arg("run")
     .arg("-c")
@@ -1094,63 +1150,96 @@ async fn start_inner(data_dir: &Path, parsed: &ParsedConfig) -> Result<Option<St
     )
   })?;
   if let Some(stderr) = child.stderr.take() {
+    let key_owned = key.to_string();
     tokio::spawn(async move {
       use tokio::io::{AsyncBufReadExt, BufReader};
       let mut lines = BufReader::new(stderr).lines();
       while let Ok(Some(line)) = lines.next_line().await {
-        let mut g = last_stderr().lock().unwrap();
-        g.push(line);
-        if g.len() > 20 {
-          g.remove(0);
+        let mut g = instances().lock().unwrap();
+        if let Some(inst) = g.get_mut(&key_owned) {
+          inst.stderr.push(line);
+          if inst.stderr.len() > 20 {
+            inst.stderr.remove(0);
+          }
         }
       }
     });
   }
   {
-    let mut g = inner().lock().unwrap();
-    g.child = Some(child);
+    let mut g = instances().lock().unwrap();
+    let inst = g.entry(key.to_string()).or_insert_with(|| Instance {
+      child: None,
+      state: idle_state(key, port),
+      stderr: Vec::new(),
+      port,
+    });
+    inst.child = Some(child);
+    inst.port = port;
   }
   for _ in 0..50 {
-    {
-      let mut g = inner().lock().unwrap();
-      if let Some(child) = g.child.as_mut() {
-        if let Ok(Some(_)) = child.try_wait() {
-          g.child = None;
-          drop(g);
-          tokio::time::sleep(Duration::from_millis(300)).await;
-          let tail = last_stderr().lock().unwrap().join("\n");
-          return Err(if tail.trim().is_empty() {
-            "Xray-core berhenti sendiri tanpa pesan. Mungkin diblokir antivirus, izinkan xray.exe lalu coba lagi."
-              .into()
-          } else {
-            format!("Xray-core berhenti sendiri. {}", explain_xray_error(&tail))
-          });
-        }
+    let exited = {
+      let mut g = instances().lock().unwrap();
+      match g.get_mut(key).and_then(|i| i.child.as_mut()) {
+        Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+        None => false,
       }
+    };
+    if exited {
+      if let Some(inst) = instances().lock().unwrap().get_mut(key) {
+        inst.child = None;
+      }
+      tokio::time::sleep(Duration::from_millis(300)).await;
+      let tail = instances()
+        .lock()
+        .unwrap()
+        .get(key)
+        .map(|i| i.stderr.join("\n"))
+        .unwrap_or_default();
+      return Err(if tail.trim().is_empty() {
+        "Xray-core berhenti sendiri tanpa pesan. Mungkin diblokir antivirus, izinkan xray.exe lalu coba lagi."
+          .into()
+      } else {
+        format!("Xray-core berhenti sendiri. {}", explain_xray_error(&tail))
+      });
     }
-    if tokio::net::TcpStream::connect(("127.0.0.1", LOCAL_PORT))
+    if tokio::net::TcpStream::connect(("127.0.0.1", port))
       .await
       .is_ok()
     {
-      return Ok(check_exit_ip().await);
+      return Ok(check_exit_ip(port).await);
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
   }
   Err("VPN Config tidak kunjung siap dalam 10 detik. Coba lagi atau ganti config.".into())
 }
 
-pub fn stop() -> VpnConfigState {
-  shutdown();
-  set_state(false, false, "VPN Config mati.", None);
-  status()
-}
-
-pub fn shutdown() {
+fn kill_instance(key: &str) {
   let child = {
-    let mut g = inner().lock().unwrap();
-    g.child.take()
+    let mut g = instances().lock().unwrap();
+    g.get_mut(key).and_then(|i| i.child.take())
   };
   if let Some(mut child) = child {
+    let _ = child.start_kill();
+  }
+}
+
+pub fn stop() -> VpnConfigState {
+  stop_for(GLOBAL_KEY, LOCAL_PORT)
+}
+
+pub fn stop_for(key: &str, port: u16) -> VpnConfigState {
+  kill_instance(key);
+  set_state(key, port, false, false, "VPN Config mati.", None);
+  status_for(key, port)
+}
+
+/// Matikan semua proses Xray (global + per akun) saat aplikasi tutup.
+pub fn shutdown() {
+  let children: Vec<tokio::process::Child> = {
+    let mut g = instances().lock().unwrap();
+    g.values_mut().filter_map(|i| i.child.take()).collect()
+  };
+  for mut child in children {
     let _ = child.start_kill();
   }
 }
@@ -1289,6 +1378,17 @@ mod tests {
     let raw = "Failed to start: The feature \"allowInsecure\" has been removed";
     let msg = explain_xray_error(raw);
     assert!(msg.contains("allowInsecure"));
+  }
+
+  #[test]
+  fn per_account_port_in_config() {
+    let link = format!(
+      "vless://{UUID}@example.com:443?security=tls&sni=example.com&type=tcp#Akun"
+    );
+    let p = parse_config_port(&link, 11082).expect("config per akun harus terbaca");
+    assert_eq!(p.xray_json["inbounds"][0]["port"], 11082);
+    let p2 = parse_config_port(&link, 11083).expect("config akun kedua harus terbaca");
+    assert_eq!(p2.xray_json["inbounds"][0]["port"], 11083);
   }
 
   #[test]

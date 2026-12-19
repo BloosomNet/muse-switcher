@@ -213,6 +213,27 @@ impl AppManager {
         vc.label = vpn_config::describe(link);
         vc
       },
+      account_vpn_states: st
+        .store
+        .accounts
+        .iter()
+        .filter(|a| {
+          a.vpn_config_link
+            .as_deref()
+            .map(|l| !l.trim().is_empty())
+            .unwrap_or(false)
+        })
+        .map(|a| {
+          let port = a.vpn_config_port.unwrap_or(vpn_config::ACCOUNT_PORT_START);
+          let mut vc = vpn_config::status_for(&a.id, port);
+          vc.has_config = true;
+          vc.label = a
+            .vpn_config_link
+            .as_deref()
+            .and_then(vpn_config::describe);
+          vc
+        })
+        .collect(),
     }
   }
 
@@ -242,6 +263,58 @@ impl AppManager {
     };
     Self::emit_snapshot_value(app, &snap);
     snap
+  }
+
+  /// Port pintu lokal berikutnya untuk akun, mulai 11082, menghindari
+  /// port yang sudah dipakai akun lain.
+  fn next_account_vpn_port(st: &InnerState, except_id: &str) -> u16 {
+    let used: HashSet<u16> = st
+      .store
+      .accounts
+      .iter()
+      .filter(|a| a.id != except_id)
+      .filter_map(|a| a.vpn_config_port)
+      .collect();
+    let mut port = vpn_config::ACCOUNT_PORT_START;
+    while used.contains(&port) {
+      port += 1;
+    }
+    port
+  }
+
+  /// Nyalakan semua VPN per akun yang punya config, barengan saat aplikasi
+  /// dibuka. Kegagalan satu akun tidak menghalangi akun lain.
+  pub async fn autostart_account_vpns(&self) {
+    let (data_dir, targets) = {
+      let mut st = self.inner.lock().await;
+      let mut targets = Vec::new();
+      let ids: Vec<String> = st.store.accounts.iter().map(|a| a.id.clone()).collect();
+      for id in ids {
+        let idx = st.store.accounts.iter().position(|a| a.id == id).unwrap();
+        let link = st.store.accounts[idx]
+          .vpn_config_link
+          .clone()
+          .unwrap_or_default();
+        if link.trim().is_empty() {
+          continue;
+        }
+        if st.store.accounts[idx].vpn_config_port.is_none() {
+          let port = Self::next_account_vpn_port(&st, &id);
+          st.store.accounts[idx].vpn_config_port = Some(port);
+        }
+        let port = st.store.accounts[idx].vpn_config_port.unwrap();
+        st.store.accounts[idx].proxy_url = Some(format!("socks5://127.0.0.1:{port}"));
+        targets.push((id, link, port));
+      }
+      save_store_atomic(&st.store, &st.store_path);
+      (st.user_data_dir.clone(), targets)
+    };
+    for (id, link, port) in targets {
+      let dir = data_dir.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = vpn_config::start_for(&dir, &id, &link, port).await;
+      });
+    }
   }
 
   fn stage_bounds_for_window(app: &AppHandle, sidebar_collapsed: bool, mini_mode: bool) -> (f64, f64, f64, f64) {
@@ -1332,6 +1405,8 @@ impl AppManager {
             created_at_ms: now_ms(),
             auto_alias: raw_alias.is_empty(),
             proxy_url,
+            vpn_config_link: None,
+            vpn_config_port: None,
             timezone,
             avatar_url: None,
             quota_text: None,
@@ -1476,6 +1551,13 @@ impl AppManager {
 
       "deleteAccount" => {
         let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
+        {
+          let st = self.inner.lock().await;
+          if let Some(a) = st.store.accounts.iter().find(|a| a.id == id) {
+            let port = a.vpn_config_port.unwrap_or(vpn_config::ACCOUNT_PORT_START);
+            vpn_config::stop_for(&id, port);
+          }
+        }
         let prof_dir = {
           let mut st = self.inner.lock().await;
           if let Some(rem) = st.warm_pool.remove(&id) {
@@ -1673,6 +1755,74 @@ impl AppManager {
           return Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap());
         }
         let state = vpn_config::start(&data_dir, &link).await;
+        {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(state.message.clone());
+        }
+        Ok(serde_json::to_value(self.emit_snapshot(app).await).unwrap())
+      }
+
+      "startAccountVpnConfig" => {
+        let id = arg0.get("accountId").and_then(|v| v.as_str()).ok_or("accountId hilang")?.to_string();
+        let link_in = arg0.get("link").and_then(|v| v.as_str()).map(|v| v.trim().to_string());
+        let (link, port, data_dir) = {
+          let mut st = self.inner.lock().await;
+          let idx = st.store.accounts.iter().position(|a| a.id == id).ok_or("Akun tidak ditemukan")?;
+          if let Some(link) = &link_in {
+            if link.is_empty() {
+              st.store.accounts[idx].vpn_config_link = None;
+            } else {
+              vpn_config::parse_config(link)?;
+              st.store.accounts[idx].vpn_config_link = Some(link.clone());
+            }
+          }
+          let link = st.store.accounts[idx].vpn_config_link.clone().unwrap_or_default();
+          if st.store.accounts[idx].vpn_config_port.is_none() {
+            let port = Self::next_account_vpn_port(&st, &id);
+            st.store.accounts[idx].vpn_config_port = Some(port);
+          }
+          let port = st.store.accounts[idx].vpn_config_port.unwrap();
+          if link.trim().is_empty() {
+            // Config dikosongkan: matikan instance dan lepas proxy akun
+            // bila proxy itu pintu VPN per akun ini.
+            let own = format!("socks5://127.0.0.1:{port}");
+            if st.store.accounts[idx].proxy_url.as_deref() == Some(own.as_str()) {
+              st.store.accounts[idx].proxy_url = None;
+            }
+          } else {
+            st.store.accounts[idx].proxy_url = Some(format!("socks5://127.0.0.1:{port}"));
+          }
+          save_store_atomic(&st.store, &st.store_path);
+          (link, port, st.user_data_dir.clone())
+        };
+        if link.trim().is_empty() {
+          let state = vpn_config::stop_for(&id, port);
+          let mut st = self.inner.lock().await;
+          st.notice = Some("Config VPN akun ini dihapus dan VPN-nya dimatikan.".into());
+          drop(st);
+          let _ = state;
+          return Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap());
+        }
+        let state = vpn_config::start_for(&data_dir, &id, &link, port).await;
+        {
+          let mut st = self.inner.lock().await;
+          st.notice = Some(state.message.clone());
+        }
+        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+      }
+
+      "stopAccountVpnConfig" => {
+        let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
+        let port = {
+          let st = self.inner.lock().await;
+          st.store
+            .accounts
+            .iter()
+            .find(|a| a.id == id)
+            .and_then(|a| a.vpn_config_port)
+            .unwrap_or(vpn_config::ACCOUNT_PORT_START)
+        };
+        let state = vpn_config::stop_for(&id, port);
         {
           let mut st = self.inner.lock().await;
           st.notice = Some(state.message.clone());
@@ -2934,6 +3084,8 @@ impl AppManager {
                 created_at_ms: item.saved_at,
                 auto_alias: false,
                 proxy_url: None,
+                vpn_config_link: None,
+                vpn_config_port: None,
                 timezone: None,
                 avatar_url: None,
                 quota_text: None,
@@ -3188,6 +3340,8 @@ impl AppManager {
         if let Some(ex) = st.store.accounts.iter_mut().find(|a| a.id == acc.id) {
           if ex.email.is_none() { ex.email = acc.email; }
           if ex.proxy_url.is_none() { ex.proxy_url = acc.proxy_url; }
+          if ex.vpn_config_link.is_none() { ex.vpn_config_link = acc.vpn_config_link; }
+          if ex.vpn_config_port.is_none() { ex.vpn_config_port = acc.vpn_config_port; }
           if ex.timezone.is_none() { ex.timezone = acc.timezone; }
           s.updated_accounts += 1;
         } else {

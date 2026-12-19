@@ -53,6 +53,8 @@ export interface MuseAccountRecord {
   createdAtMs: number;
   autoAlias: boolean;
   proxyUrl: string | null;
+  vpnConfigLink?: string | null;
+  vpnConfigPort?: number | null;
   timezone: string | null;
   avatarUrl: string | null;
   quotaText: string | null;
@@ -281,6 +283,8 @@ export interface VpnConfigState {
   proxyUrl: string;
   hasConfig: boolean;
   label: string | null;
+  accountId?: string | null;
+  port?: number | null;
 }
 
 export interface RelayState {
@@ -430,4 +434,5 @@ export interface ManagerSnapshot {
   relayState?: RelayState;
   vpnKanadaState?: VpnKanadaState;
   vpnConfigState?: VpnConfigState;
+  accountVpnStates?: VpnConfigState[];
 }

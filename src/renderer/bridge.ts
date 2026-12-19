@@ -68,6 +68,8 @@ export interface MuseDesktopApi {
   testProxy: (proxyUrl: string) => Promise<ProxyTestResult>;
   toggleVpnKanada: () => Promise<ManagerSnapshot>;
   startVpnConfig: (link: string) => Promise<ManagerSnapshot>;
+  startAccountVpnConfig: (accountId: string, link?: string) => Promise<ManagerSnapshot>;
+  stopAccountVpnConfig: (accountId: string) => Promise<ManagerSnapshot>;
   stopVpnConfig: () => Promise<ManagerSnapshot>;
   toggleVpnConfig: () => Promise<ManagerSnapshot>;
   reloadActiveMuse: () => Promise<void>;
@@ -274,6 +276,8 @@ export function createNativeMuseApi(): MuseDesktopApi {
     testProxy: (proxyUrl) => invoke("testProxy", proxyUrl),
     toggleVpnKanada: () => invoke("toggleVpnKanada"),
     startVpnConfig: (link) => invoke("startVpnConfig", link),
+    startAccountVpnConfig: (accountId, link) => invoke("startAccountVpnConfig", { accountId, link }),
+    stopAccountVpnConfig: (accountId) => invoke("stopAccountVpnConfig", accountId),
     stopVpnConfig: () => invoke("stopVpnConfig"),
     toggleVpnConfig: () => invoke("toggleVpnConfig"),
     reloadActiveMuse: () => invoke("reloadActiveMuse"),

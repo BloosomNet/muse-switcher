@@ -38,6 +38,13 @@ pub struct MuseAccountRecord {
   #[serde(default)]
   pub auto_alias: bool,
   pub proxy_url: Option<String>,
+  /// Config VPN khusus akun ini (link vless/vmess/trojan/ss), hanya di
+  /// komputer user dan ikut ekspor akun terenkripsi.
+  #[serde(default)]
+  pub vpn_config_link: Option<String>,
+  /// Pintu lokal khusus akun ini, mulai 11082 berurutan.
+  #[serde(default)]
+  pub vpn_config_port: Option<u16>,
   pub timezone: Option<String>,
   pub avatar_url: Option<String>,
   pub quota_text: Option<String>,
@@ -476,6 +483,10 @@ pub struct VpnConfigState {
   pub proxy_url: String,
   pub has_config: bool,
   pub label: Option<String>,
+  #[serde(default)]
+  pub account_id: Option<String>,
+  #[serde(default)]
+  pub port: Option<u16>,
 }
 
 impl VpnConfigState {
@@ -488,6 +499,8 @@ impl VpnConfigState {
       proxy_url: "socks5://127.0.0.1:11081".into(),
       has_config: false,
       label: None,
+      account_id: None,
+      port: Some(11081),
     }
   }
 }
@@ -733,6 +746,8 @@ pub struct ManagerSnapshot {
   pub relay_state: RelayState,
   pub vpn_kanada_state: VpnKanadaState,
   pub vpn_config_state: VpnConfigState,
+  #[serde(default)]
+  pub account_vpn_states: Vec<VpnConfigState>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

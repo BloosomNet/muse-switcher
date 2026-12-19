@@ -269,6 +269,7 @@ type ModalState =
       timezone: string;
       cookieText: string;
       proxyTestMsg: string;
+      vpnConfigLink: string;
     }
   | {
       kind: "quick_prompts";
@@ -996,6 +997,12 @@ function renderAccountCard(acc: MuseAccountRecord, idx: number): string {
       <div class="acc-meta-row">
         ${acc.authState !== "logged_out" ? `<span class="badge ${expiry.tone}">${esc(expiry.text)}</span>` : `<span class="badge danger">Belum masuk</span>`}
         ${acc.proxyUrl ? `<span class="badge muted" title="${esc(acc.proxyUrl)}">Proxy khusus</span>` : ""}
+        ${(() => {
+          const v = (snapshot.accountVpnStates || []).find((x) => x.accountId === acc.id);
+          return v
+            ? `<span class="badge ${v.running ? "ok" : "warn"}" title="${esc(v.message)}">VPN akun ${v.running ? "nyala" : "mati"} · ${v.port ?? "-"}${v.exitIp ? ` · ${esc(v.exitIp)}` : ""}</span>`
+            : "";
+        })()}
         ${botState === "working" ? `<span class="badge">Bekerja</span>` : botState === "needs_auth" ? `<span class="badge warn">Menunggu izin</span>` : isWarm ? `<span class="badge ok">Siap</span>` : ""}
         ${isSyncing ? `<span class="badge muted">Menyinkronkan</span>` : ""}
         ${(acc.tags || []).map((t) => `<span class="acc-tag-pill">${esc(t)}</span>`).join("")}
@@ -2513,6 +2520,10 @@ function renderModal(): string {
   }
 
   if (modal.kind === "account") {
+    const editingId = modal.editingId;
+    const accVpnState = (snapshot.accountVpnStates || []).find(
+      (v) => v.accountId === editingId
+    );
     return `
       <div class="${modalBackdropCls}" id="modal-backdrop">
         <div class="modal-box">
@@ -2547,6 +2558,18 @@ function renderModal(): string {
                 <button class="btn sm" id="btn-use-vpn-config" title="Isi proxy VPN Config; tempel config dan nyalakan di Pengaturan">Pakai VPN Config</button>
               </div>
               ${modal.proxyTestMsg ? `<div class="hint-text">${esc(modal.proxyTestMsg)}</div>` : ""}
+            </div>
+            <div class="field">
+              <label>VPN khusus akun ini (opsional, tempel link vless:// / vmess:// / trojan:// / ss://)</label>
+              <textarea id="m-acc-vpn-config" class="textarea mono" rows="3" placeholder="Kosongkan bila akun ini ikut VPN Config global / VPN Kanada / proxy di atas">${esc(modal.vpnConfigLink)}</textarea>
+              <div class="hint-text">Tiap akun yang diisi config punya pintu lokal sendiri mulai port 11082 dan bisa nyala barengan dengan akun lain. Config hanya tersimpan di komputer ini dan ikut ekspor akun terenkripsi.</div>
+              ${accVpnState
+                ? `<div class="hint-text">Status VPN akun ini: ${accVpnState.running ? "nyala" : "mati"} · port ${accVpnState.port ?? "-"}${accVpnState.exitIp ? ` · IP keluar ${esc(accVpnState.exitIp)}` : ""}${accVpnState.label ? ` · ${esc(accVpnState.label)}` : ""}<br />${esc(accVpnState.message)}</div>`
+                : ""}
+              ${modal.editingId ? `<div class="field-row">
+                <button class="btn sm primary" id="btn-start-acc-vpn">Simpan &amp; Nyalakan VPN akun ini</button>
+                <button class="btn sm" id="btn-stop-acc-vpn">Matikan VPN akun ini</button>
+              </div>` : `<div class="hint-text">Config ini langsung dinyalakan sesudah akun dibuat.</div>`}
             </div>
             <div class="field">
               <label>Zona waktu kustom (opsional, mis. America/Los_Angeles, Asia/Jakarta)</label>
@@ -3244,6 +3267,7 @@ function openAddAccountModal(): Promise<void> {
     timezone: "",
     cookieText: "",
     proxyTestMsg: "",
+    vpnConfigLink: "",
   });
 }
 
@@ -3742,6 +3766,7 @@ function bindEvents(): void {
         timezone: acc.timezone || "",
         cookieText: "",
         proxyTestMsg: "",
+        vpnConfigLink: acc.vpnConfigLink || "",
       });
     };
   });
@@ -4662,6 +4687,17 @@ function bindEvents(): void {
       });
     });
 
+    document.getElementById("btn-start-acc-vpn")?.addEventListener("click", () => {
+      if (!m.editingId) return;
+      const link = (document.getElementById("m-acc-vpn-config") as HTMLTextAreaElement)?.value || "";
+      m.vpnConfigLink = link;
+      void runAction(() => api.startAccountVpnConfig(m.editingId!, link));
+    });
+    document.getElementById("btn-stop-acc-vpn")?.addEventListener("click", () => {
+      if (!m.editingId) return;
+      void runAction(() => api.stopAccountVpnConfig(m.editingId!));
+    });
+
     document.getElementById("btn-submit-account")?.addEventListener("click", () => {
       const alias = (document.getElementById("m-acc-alias") as HTMLInputElement)?.value || "";
       const emailEl = document.getElementById("m-acc-email") as HTMLInputElement | null;
@@ -4675,6 +4711,7 @@ function bindEvents(): void {
       const proxyUrl = (document.getElementById("m-acc-proxy") as HTMLInputElement)?.value || "";
       const timezone = (document.getElementById("m-acc-tz") as HTMLInputElement)?.value || "";
       const cookieText = (document.getElementById("m-acc-cookie") as HTMLTextAreaElement)?.value || "";
+      const vpnLink = ((document.getElementById("m-acc-vpn-config") as HTMLTextAreaElement)?.value || "").trim();
       void runAction(async () => {
         if (m.editingId) {
           await api.updateAccount({
@@ -4687,8 +4724,14 @@ function bindEvents(): void {
             timezone: timezone || null,
             cookieText: cookieText || undefined,
           });
+          if (vpnLink !== (m.vpnConfigLink || "").trim()) {
+            await api.startAccountVpnConfig(m.editingId, vpnLink);
+          }
         } else {
-          await api.createAccount({ alias, note, tags, proxyUrl, timezone, cookieText });
+          const snap = await api.createAccount({ alias, note, tags, proxyUrl, timezone, cookieText });
+          if (vpnLink && snap.activeAccountId) {
+            await api.startAccountVpnConfig(snap.activeAccountId, vpnLink);
+          }
         }
         await openModal(null);
       });

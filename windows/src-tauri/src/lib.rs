@@ -112,6 +112,14 @@ pub fn run() {
               || (cfg!(dev) && url.host_str() == Some("localhost"))
           });
 
+      // VPN per akun: nyalakan semua yang punya config, barengan.
+      {
+        let mgr_vpn = Arc::clone(&mgr);
+        tauri::async_runtime::spawn(async move {
+          mgr_vpn.autostart_account_vpns().await;
+        });
+      }
+
       // Cek update berkala (diam-diam) dari rilis repo kami; instalasi tetap
       // menunggu klik konfirmasi user di modal update.
       {
