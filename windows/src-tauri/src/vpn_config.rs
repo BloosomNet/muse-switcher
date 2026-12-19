@@ -42,6 +42,11 @@ fn inner() -> &'static Mutex<VpnConfigInner> {
   })
 }
 
+fn last_stderr() -> &'static Mutex<Vec<String>> {
+  static CELL: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+  CELL.get_or_init(|| Mutex::new(Vec::new()))
+}
+
 pub fn status() -> VpnConfigState {
   let mut g = inner().lock().unwrap();
   if let Some(child) = g.child.as_mut() {
@@ -49,10 +54,63 @@ pub fn status() -> VpnConfigState {
       g.child = None;
       g.state.running = false;
       g.state.exit_ip = None;
-      g.state.message = "VPN Config berhenti. Servernya mungkin mati, coba config lain.".into();
+      let tail = last_stderr().lock().unwrap().join("\n");
+      g.state.message = if tail.trim().is_empty() {
+        "VPN Config berhenti. Servernya mungkin mati, coba config lain.".into()
+      } else {
+        format!("VPN Config berhenti. {}", explain_xray_error(&tail))
+      };
     }
   }
   g.state.clone()
+}
+
+/// Terjemahkan error Xray jadi pesan aman: tanpa config, UUID, password,
+/// atau token panjang. Alasan asli tetap disebut supaya bisa diperbaiki.
+fn explain_xray_error(raw: &str) -> String {
+  let lower = raw.to_lowercase();
+  let hint = if lower.contains("allowinsecure") {
+    "Config memakai allowInsecure yang sudah dihapus Xray terbaru. Update aplikasi lalu coba config yang sama lagi."
+  } else if lower.contains("address already in use") || lower.contains("bind") {
+    "Port 11081 bentrok dengan program lain. Tutup program itu lalu coba lagi."
+  } else if lower.contains("publickey") || lower.contains("shortid") || lower.contains("reality") {
+    "Bagian REALITY config (pbk/sid/sni) tidak cocok. Salin ulang config-nya utuh atau coba config lain."
+  } else if lower.contains("fingerprint") {
+    "Fingerprint TLS config tidak dikenal Xray. Coba config lain."
+  } else if lower.contains("certificate") || lower.contains("tls") {
+    "Sertifikat/TLS server ditolak. Servernya mungkin memakai sni samaran, coba config lain."
+  } else if lower.contains("unknown") && (lower.contains("transport") || lower.contains("network")) {
+    "Transport config tidak didukung Xray. Coba config tcp/ws/grpc."
+  } else if lower.contains("permission") || lower.contains("access is denied") {
+    "Xray-core tidak bisa dijalankan, mungkin diblokir antivirus. Izinkan xray.exe di antivirus lalu coba lagi."
+  } else {
+    "Config-nya ditolak Xray-core. Coba config lain dari sumbernya."
+  };
+  // Baris terakhir yang bermakna, dibersihkan dari rahasia.
+  let detail = raw
+    .lines()
+    .rev()
+    .map(|l| l.trim())
+    .find(|l| l.len() > 10 && !l.contains("Xray 2") && !l.contains("Reading config"))
+    .unwrap_or("");
+  let clean: String = detail
+    .split_whitespace()
+    .map(|w| {
+      let bare = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.');
+      if is_uuid(bare) || bare.len() > 40 {
+        "[disembunyikan]"
+      } else {
+        w
+      }
+    })
+    .collect::<Vec<_>>()
+    .join(" ");
+  let clean: String = clean.chars().take(220).collect();
+  if clean.is_empty() {
+    hint.to_string()
+  } else {
+    format!("{hint} (Xray: {clean})")
+  }
 }
 
 fn set_state(running: bool, busy: bool, message: &str, exit_ip: Option<String>) {
@@ -166,14 +224,40 @@ fn is_uuid(s: &str) -> bool {
       .all(|(len, p)| p.len() == *len && p.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+const FINGERPRINTS: &[&str] = &[
+  "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized",
+];
+
+fn valid_fingerprint(q: &HashMap<String, String>) -> Option<String> {
+  q.get("fp")
+    .map(|v| v.trim().to_lowercase())
+    .filter(|v| FINGERPRINTS.contains(&v.as_str()))
+}
+
+fn is_domain(s: &str) -> bool {
+  !s.is_empty()
+    && s.contains('.')
+    && s.chars()
+      .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    && s.parse::<std::net::IpAddr>().is_err()
+}
+
+/// Hasil streamSettings + catatan aman untuk ditampilkan ke user.
+struct StreamOut {
+  value: Value,
+  notes: Vec<String>,
+}
+
 fn stream_settings(
   network: &str,
   security: &str,
   sni: &str,
   host_header: &str,
   path: &str,
+  server_host: &str,
   q: &HashMap<String, String>,
-) -> Result<Value, String> {
+) -> Result<StreamOut, String> {
+  let mut notes: Vec<String> = Vec::new();
   let net = match network.to_lowercase().as_str() {
     "" | "tcp" | "raw" => "tcp",
     "ws" | "websocket" => "ws",
@@ -203,20 +287,45 @@ fn stream_settings(
       if !server_name.is_empty() {
         tls.insert("serverName".into(), json!(server_name));
       }
-      if let Some(fp) = q.get("fp").filter(|v| !v.is_empty()) {
+      if let Some(fp) = valid_fingerprint(q) {
         tls.insert("fingerprint".into(), json!(fp));
       }
       if let Some(alpn) = q.get("alpn").filter(|v| !v.is_empty()) {
-        tls.insert(
-          "alpn".into(),
-          json!(alpn.split(',').map(|s| s.trim()).collect::<Vec<_>>()),
-        );
+        let list: Vec<&str> = alpn
+          .split(',')
+          .map(|s| s.trim())
+          .filter(|s| matches!(*s, "h2" | "http/1.1" | "h3"))
+          .collect();
+        if !list.is_empty() {
+          tls.insert("alpn".into(), json!(list));
+        }
       }
-      if matches!(
+      // Xray-core terbaru menghapus allowInsecure (config yang memuatnya
+      // ditolak total). Penggantinya verifyPeerCertByName: sertifikat
+      // diverifikasi terhadap nama server asli, bukan sni samaran.
+      if let Some(pcs) = q.get("pcs").filter(|v| !v.is_empty()) {
+        tls.insert("pinnedPeerCertSha256".into(), json!(pcs));
+      }
+      if let Some(vcn) = q.get("vcn").filter(|v| !v.is_empty()) {
+        tls.insert("verifyPeerCertByName".into(), json!(vcn));
+      } else if matches!(
         q.get("allowinsecure").or_else(|| q.get("insecure")).map(|v| v.as_str()),
         Some("1") | Some("true")
       ) {
-        tls.insert("allowInsecure".into(), json!(true));
+        let verify_name = if is_domain(server_host) {
+          server_host
+        } else if !server_name.is_empty() {
+          server_name
+        } else {
+          host_header
+        };
+        if !verify_name.is_empty() {
+          tls.insert("verifyPeerCertByName".into(), json!(verify_name));
+        }
+        notes.push(
+          "Config ini minta sertifikat server tidak diverifikasi (allowInsecure); aplikasi memverifikasinya terhadap nama server asli supaya Xray terbaru tetap jalan."
+            .into(),
+        );
       }
       stream.insert("tlsSettings".into(), Value::Object(tls));
     }
@@ -226,17 +335,41 @@ fn stream_settings(
         .get("pbk")
         .filter(|v| !v.is_empty())
         .ok_or("Config REALITY tidak valid: kunci publik (pbk) kosong.")?;
+      if b64_decode_flex(pbk).map(|b| b.len()) != Some(32) {
+        return Err(
+          "Config REALITY tidak valid: kunci publik (pbk) bukan kunci 32 byte. Salin ulang config-nya utuh."
+            .into(),
+        );
+      }
       let mut reality = Map::new();
-      reality.insert("serverName".into(), json!(sni));
+      reality.insert(
+        "serverName".into(),
+        json!(if sni.is_empty() { server_host } else { sni }),
+      );
       reality.insert(
         "fingerprint".into(),
-        json!(q.get("fp").filter(|v| !v.is_empty()).map(|v| v.as_str()).unwrap_or("chrome")),
+        json!(valid_fingerprint(q).unwrap_or_else(|| "chrome".into())),
       );
       reality.insert("publicKey".into(), json!(pbk));
       if let Some(sid) = q.get("sid").filter(|v| !v.is_empty()) {
-        reality.insert("shortId".into(), json!(sid));
+        if sid.len() % 2 == 0
+          && sid.len() <= 16
+          && sid.chars().all(|c| c.is_ascii_hexdigit())
+        {
+          reality.insert("shortId".into(), json!(sid));
+        } else {
+          return Err(
+            "Config REALITY tidak valid: shortId (sid) harus hex genap maksimal 16 karakter."
+              .into(),
+          );
+        }
       }
       if let Some(spx) = q.get("spx").filter(|v| !v.is_empty()) {
+        let spx = if spx.starts_with('/') {
+          spx.clone()
+        } else {
+          format!("/{spx}")
+        };
         reality.insert("spiderX".into(), json!(spx));
       }
       stream.insert("realitySettings".into(), Value::Object(reality));
@@ -248,8 +381,7 @@ fn stream_settings(
     }
   }
   match net {
-    "ws" | "httpupgrade" => {
-      let key = if net == "ws" { "wsSettings" } else { "httpupgradeSettings" };
+    "ws" => {
       let mut ws = Map::new();
       ws.insert(
         "path".into(),
@@ -258,7 +390,19 @@ fn stream_settings(
       if !host_header.is_empty() {
         ws.insert("headers".into(), json!({ "Host": host_header }));
       }
-      stream.insert(key.into(), Value::Object(ws));
+      stream.insert("wsSettings".into(), Value::Object(ws));
+    }
+    "httpupgrade" => {
+      // Xray menolak headers Host di httpupgrade, pakai field host.
+      let mut hu = Map::new();
+      hu.insert(
+        "path".into(),
+        json!(if path.is_empty() { "/" } else { path }),
+      );
+      if !host_header.is_empty() {
+        hu.insert("host".into(), json!(host_header));
+      }
+      stream.insert("httpupgradeSettings".into(), Value::Object(hu));
     }
     "grpc" => {
       let mut grpc = Map::new();
@@ -277,7 +421,11 @@ fn stream_settings(
       if !host_header.is_empty() {
         xh.insert("host".into(), json!(host_header));
       }
-      if let Some(mode) = q.get("mode").filter(|v| !v.is_empty()) {
+      if let Some(mode) = q
+        .get("mode")
+        .map(|v| v.trim().to_lowercase())
+        .filter(|v| matches!(v.as_str(), "auto" | "stream-up" | "packet-up" | "stream-one"))
+      {
         xh.insert("mode".into(), json!(mode));
       }
       stream.insert("xhttpSettings".into(), Value::Object(xh));
@@ -304,7 +452,31 @@ fn stream_settings(
       }
     }
   }
-  Ok(Value::Object(stream))
+  Ok(StreamOut {
+    value: Value::Object(stream),
+    notes,
+  })
+}
+
+/// flow xtls-rprx-vision hanya sah di tcp + tls/reality; di luar itu
+/// Xray menolak start, jadi dibuang dengan catatan.
+fn usable_flow(
+  q: &HashMap<String, String>,
+  network: &str,
+  security: &str,
+  notes: &mut Vec<String>,
+) -> Option<String> {
+  let flow = q.get("flow").filter(|v| !v.is_empty())?;
+  let net_ok = matches!(network.to_lowercase().as_str(), "" | "tcp" | "raw");
+  let sec_ok = matches!(security.to_lowercase().as_str(), "tls" | "reality");
+  if net_ok && sec_ok {
+    Some(flow.clone())
+  } else {
+    notes.push(format!(
+      "flow {flow} diabaikan karena hanya sah di tcp+tls/reality."
+    ));
+    None
+  }
 }
 
 fn wrap_xray_config(outbound: Value) -> Value {
@@ -329,6 +501,7 @@ pub struct ParsedConfig {
   pub protocol: String,
   pub label: String,
   pub xray_json: Value,
+  pub notes: Vec<String>,
 }
 
 /// Ambil link config pertama dari teks tempelan user.
@@ -395,8 +568,15 @@ fn parse_vmess(rest: &str) -> Result<ParsedConfig, String> {
   }
   let alter_id: u64 = get("aid").parse().unwrap_or(0);
   let scy = {
-    let s = get("scy");
-    if s.is_empty() { "auto".to_string() } else { s }
+    let s = get("scy").to_lowercase();
+    if matches!(
+      s.as_str(),
+      "auto" | "aes-128-gcm" | "chacha20-poly1305" | "none" | "zero"
+    ) {
+      s
+    } else {
+      "auto".to_string()
+    }
   };
   let mut q = HashMap::new();
   if get("type") == "http" {
@@ -408,7 +588,10 @@ fn parse_vmess(rest: &str) -> Result<ParsedConfig, String> {
   if !get("alpn").is_empty() {
     q.insert("alpn".into(), get("alpn"));
   }
-  let stream = stream_settings(&get("net"), &get("tls"), &get("sni"), &get("host"), &get("path"), &q)?;
+  if matches!(get("allowInsecure").as_str(), "1" | "true") {
+    q.insert("allowinsecure".into(), "1".into());
+  }
+  let stream = stream_settings(&get("net"), &get("tls"), &get("sni"), &get("host"), &get("path"), &host, &q)?;
   let name = get("ps");
   let label = if name.is_empty() {
     format!("VMess · {host}")
@@ -426,8 +609,9 @@ fn parse_vmess(rest: &str) -> Result<ParsedConfig, String> {
         "port": port,
         "users": [{ "id": id, "alterId": alter_id, "security": scy }]
       }]},
-      "streamSettings": stream
+      "streamSettings": stream.value
     })),
+    notes: stream.notes,
   })
 }
 
@@ -451,15 +635,29 @@ fn parse_vless(rest: &str) -> Result<ParsedConfig, String> {
     sni,
     host_header,
     path,
+    &p.host,
     q,
   )?;
   let mut user = Map::new();
   user.insert("id".into(), json!(p.userinfo));
-  user.insert(
-    "encryption".into(),
-    json!(q.get("encryption").filter(|v| !v.is_empty()).map(|v| v.as_str()).unwrap_or("none")),
-  );
-  if let Some(flow) = q.get("flow").filter(|v| !v.is_empty()) {
+  let encryption = q
+    .get("encryption")
+    .filter(|v| !v.is_empty())
+    .map(|v| v.as_str())
+    .unwrap_or("none");
+  if encryption != "none" && !encryption.starts_with("mlkem768x25519plus.") {
+    return Err(format!(
+      "Config VLESS memakai encryption \"{encryption}\" yang tidak dikenal Xray. Coba config lain."
+    ));
+  }
+  user.insert("encryption".into(), json!(encryption));
+  let mut notes = stream.notes.clone();
+  if let Some(flow) = usable_flow(
+    q,
+    q.get("type").map(|v| v.as_str()).unwrap_or("tcp"),
+    security,
+    &mut notes,
+  ) {
     user.insert("flow".into(), json!(flow));
   }
   let label = if p.name.is_empty() {
@@ -478,8 +676,9 @@ fn parse_vless(rest: &str) -> Result<ParsedConfig, String> {
         "port": p.port,
         "users": [Value::Object(user)]
       }]},
-      "streamSettings": stream
+      "streamSettings": stream.value
     })),
+    notes,
   })
 }
 
@@ -508,13 +707,20 @@ fn parse_trojan(rest: &str) -> Result<ParsedConfig, String> {
     sni,
     host_header,
     path,
+    &p.host,
     q,
   )?;
   let mut server = Map::new();
   server.insert("address".into(), json!(p.host));
   server.insert("port".into(), json!(p.port));
   server.insert("password".into(), json!(p.userinfo));
-  if let Some(flow) = q.get("flow").filter(|v| !v.is_empty()) {
+  let mut notes = stream.notes.clone();
+  if let Some(flow) = usable_flow(
+    q,
+    q.get("type").map(|v| v.as_str()).unwrap_or("tcp"),
+    security,
+    &mut notes,
+  ) {
     server.insert("flow".into(), json!(flow));
   }
   let label = if p.name.is_empty() {
@@ -529,8 +735,9 @@ fn parse_trojan(rest: &str) -> Result<ParsedConfig, String> {
       "tag": "proxy",
       "protocol": "trojan",
       "settings": { "servers": [Value::Object(server)] },
-      "streamSettings": stream
+      "streamSettings": stream.value
     })),
+    notes,
   })
 }
 
@@ -542,14 +749,6 @@ const SS_METHODS: &[&str] = &[
   "2022-blake3-aes-128-gcm",
   "2022-blake3-aes-256-gcm",
   "2022-blake3-chacha20-poly1305",
-  "aes-128-cfb",
-  "aes-256-cfb",
-  "aes-128-ctr",
-  "aes-256-ctr",
-  "chacha20-ietf",
-  "rc4-md5",
-  "none",
-  "plain",
 ];
 
 fn parse_ss(rest: &str) -> Result<ParsedConfig, String> {
@@ -599,11 +798,20 @@ fn parse_ss(rest: &str) -> Result<ParsedConfig, String> {
   }
   if !SS_METHODS.contains(&method.as_str()) {
     return Err(format!(
-      "Config Shadowsocks memakai metode \"{method}\" yang tidak dikenal. Coba config lain."
+      "Config Shadowsocks memakai metode \"{method}\" yang sudah tidak didukung Xray terbaru. Coba config ss aes-gcm/chacha20, atau vless/vmess/trojan."
     ));
   }
   if password.is_empty() {
     return Err("Config Shadowsocks tidak valid: password kosong.".into());
+  }
+  if method.starts_with("2022-") {
+    let want = if method.contains("aes-128") { 16 } else { 32 };
+    if b64_decode_flex(&password).map(|b| b.len()) != Some(want) {
+      return Err(
+        "Config Shadowsocks 2022 tidak valid: password harus kunci base64 utuh. Salin ulang config-nya."
+          .into(),
+      );
+    }
   }
   let label = if name.is_empty() {
     format!("Shadowsocks · {host}")
@@ -623,6 +831,7 @@ fn parse_ss(rest: &str) -> Result<ParsedConfig, String> {
         "password": password
       }]}
     })),
+    notes: Vec::new(),
   })
 }
 
@@ -649,10 +858,32 @@ fn parse_dgst_sha256(text: &str) -> Option<String> {
   None
 }
 
+async fn xray_binary_ok(exe: &Path) -> bool {
+  let size_ok = std::fs::metadata(exe).map(|m| m.len() > 1_000_000).unwrap_or(false);
+  if !size_ok {
+    return false;
+  }
+  let mut cmd = tokio::process::Command::new(exe);
+  cmd.arg("version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+  #[cfg(target_os = "windows")]
+  {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+  }
+  matches!(
+    tokio::time::timeout(Duration::from_secs(10), cmd.status()).await,
+    Ok(Ok(st)) if st.success()
+  )
+}
+
 async fn ensure_xray(dir: &Path) -> Result<PathBuf, String> {
   let exe = dir.join("xray.exe");
   if exe.is_file() {
-    return Ok(exe);
+    if xray_binary_ok(&exe).await {
+      return Ok(exe);
+    }
+    // Binary rusak/dipotong antivirus: hapus dan unduh ulang terverifikasi.
+    let _ = std::fs::remove_file(&exe);
   }
   std::fs::create_dir_all(dir).map_err(|e| format!("Folder VPN Config gagal dibuat: {e}"))?;
   let client = http_client()?;
@@ -775,13 +1006,16 @@ pub async fn start(data_dir: &Path, link: &str) -> VpnConfigState {
   );
   match start_inner(data_dir, &parsed).await {
     Ok(ip) => {
-      let msg = match &ip {
+      let mut msg = match &ip {
         Some(ip) => format!("VPN Config nyala ({}). IP keluar: {ip}", parsed.label),
         None => format!(
           "VPN Config nyala ({}), tapi cek IP keluar belum berhasil. Servernya mungkin lambat atau mati.",
           parsed.label
         ),
       };
+      if !parsed.notes.is_empty() {
+        msg = format!("{msg} Catatan: {}", parsed.notes.join(" "));
+      }
       set_state(true, false, &msg, ip);
     }
     Err(e) => {
@@ -802,6 +1036,44 @@ async fn start_inner(data_dir: &Path, parsed: &ParsedConfig) -> Result<Option<St
   )
   .map_err(|e| format!("Config Xray gagal ditulis: {e}"))?;
 
+  // Pre-flight: config invalid ketahuan sebelum start sungguhan,
+  // dengan alasan asli dari Xray.
+  {
+    let mut test = tokio::process::Command::new(&exe);
+    test
+      .arg("run")
+      .arg("-test")
+      .arg("-c")
+      .arg(&config_path)
+      .current_dir(&dir)
+      .stdin(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+      const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+      test.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = tokio::time::timeout(Duration::from_secs(20), test.output())
+      .await
+      .map_err(|_| "Pemeriksaan config Xray kelamaan, coba lagi.".to_string())?
+      .map_err(|e| {
+        format!(
+          "Xray-core tidak bisa dijalankan ({e}). Mungkin diblokir antivirus, izinkan xray.exe lalu coba lagi."
+        )
+      })?;
+    if !out.status.success() {
+      let raw = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+      );
+      return Err(format!(
+        "Config ditolak sebelum VPN dinyalakan. {}",
+        explain_xray_error(&raw)
+      ));
+    }
+  }
+
+  last_stderr().lock().unwrap().clear();
   let mut cmd = tokio::process::Command::new(&exe);
   cmd.arg("run")
     .arg("-c")
@@ -809,16 +1081,31 @@ async fn start_inner(data_dir: &Path, parsed: &ParsedConfig) -> Result<Option<St
     .current_dir(&dir)
     .stdin(Stdio::null())
     .stdout(Stdio::null())
-    .stderr(Stdio::null())
+    .stderr(Stdio::piped())
     .kill_on_drop(true);
   #[cfg(target_os = "windows")]
   {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
   }
-  let child = cmd
-    .spawn()
-    .map_err(|e| format!("Xray-core gagal dijalankan: {e}"))?;
+  let mut child = cmd.spawn().map_err(|e| {
+    format!(
+      "Xray-core gagal dijalankan ({e}). Mungkin diblokir antivirus, izinkan xray.exe lalu coba lagi."
+    )
+  })?;
+  if let Some(stderr) = child.stderr.take() {
+    tokio::spawn(async move {
+      use tokio::io::{AsyncBufReadExt, BufReader};
+      let mut lines = BufReader::new(stderr).lines();
+      while let Ok(Some(line)) = lines.next_line().await {
+        let mut g = last_stderr().lock().unwrap();
+        g.push(line);
+        if g.len() > 20 {
+          g.remove(0);
+        }
+      }
+    });
+  }
   {
     let mut g = inner().lock().unwrap();
     g.child = Some(child);
@@ -829,10 +1116,15 @@ async fn start_inner(data_dir: &Path, parsed: &ParsedConfig) -> Result<Option<St
       if let Some(child) = g.child.as_mut() {
         if let Ok(Some(_)) = child.try_wait() {
           g.child = None;
-          return Err(
-            "Xray-core berhenti sendiri. Config-nya mungkin tidak cocok, coba config lain dari sumbernya."
-              .into(),
-          );
+          drop(g);
+          tokio::time::sleep(Duration::from_millis(300)).await;
+          let tail = last_stderr().lock().unwrap().join("\n");
+          return Err(if tail.trim().is_empty() {
+            "Xray-core berhenti sendiri tanpa pesan. Mungkin diblokir antivirus, izinkan xray.exe lalu coba lagi."
+              .into()
+          } else {
+            format!("Xray-core berhenti sendiri. {}", explain_xray_error(&tail))
+          });
         }
       }
     }
@@ -934,6 +1226,69 @@ mod tests {
     assert!(parse_config("halo dunia").is_err());
     assert!(parse_config("vless://bukan-uuid@example.com:443").is_err());
     assert!(parse_config("ss://AAAA@example.com:8388?plugin=obfs-local").is_err());
+  }
+
+  #[test]
+  fn allow_insecure_becomes_verify_peer_cert_by_name() {
+    // Bentuk config yang bikin v1.7.19 gagal: vless tcp+tls,
+    // allowInsecure=1 + insecure=1, sni beda dari host.
+    let link = format!(
+      "vless://{UUID}@server.example.net:443?encryption=none&security=tls&sni=www.microsoft.com&allowInsecure=1&insecure=1&type=tcp#Uji"
+    );
+    let p = parse_config(&link).expect("vless allowInsecure harus terbaca");
+    let tls = &p.xray_json["outbounds"][0]["streamSettings"]["tlsSettings"];
+    assert!(tls.get("allowInsecure").is_none(), "allowInsecure tidak boleh ditulis ke Xray");
+    assert_eq!(tls["serverName"], "www.microsoft.com");
+    assert_eq!(tls["verifyPeerCertByName"], "server.example.net");
+    assert!(!p.notes.is_empty());
+  }
+
+  #[test]
+  fn httpupgrade_uses_host_field() {
+    let link = format!(
+      "vless://{UUID}@example.com:443?security=tls&sni=example.com&type=httpupgrade&host=cdn.example.com&path=%2Fhu#Uji"
+    );
+    let p = parse_config(&link).expect("httpupgrade harus terbaca");
+    let hu = &p.xray_json["outbounds"][0]["streamSettings"]["httpupgradeSettings"];
+    assert_eq!(hu["host"], "cdn.example.com");
+    assert!(hu.get("headers").is_none());
+  }
+
+  #[test]
+  fn reality_and_flow_validation() {
+    let bad_pbk = format!(
+      "vless://{UUID}@example.com:443?security=reality&sni=example.com&pbk=abc&type=tcp#Uji"
+    );
+    assert!(parse_config(&bad_pbk).is_err());
+    let bad_sid = format!(
+      "vless://{UUID}@example.com:443?security=reality&sni=example.com&pbk=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&sid=abc&type=tcp#Uji"
+    );
+    assert!(parse_config(&bad_sid).is_err());
+    // flow tanpa TLS dibuang, bukan bikin Xray berhenti.
+    let flow_none = format!(
+      "vless://{UUID}@example.com:80?security=none&type=tcp&flow=xtls-rprx-vision#Uji"
+    );
+    let p = parse_config(&flow_none).expect("flow tanpa tls tetap terbaca");
+    assert!(p.xray_json["outbounds"][0]["settings"]["vnext"][0]["users"][0]
+      .get("flow")
+      .is_none());
+    assert!(!p.notes.is_empty());
+  }
+
+  #[test]
+  fn ss_legacy_method_rejected_clearly() {
+    let cred = B64.encode("rc4-md5:password-uji");
+    let err = parse_config(&format!("ss://{cred}@ss.example.com:8388#Uji"))
+      .err()
+      .expect("rc4-md5 harus ditolak");
+    assert!(err.contains("tidak didukung"));
+  }
+
+  #[test]
+  fn explains_allow_insecure_error_safely() {
+    let raw = "Failed to start: The feature \"allowInsecure\" has been removed";
+    let msg = explain_xray_error(raw);
+    assert!(msg.contains("allowInsecure"));
   }
 
   #[test]
