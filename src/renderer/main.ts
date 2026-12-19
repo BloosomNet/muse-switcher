@@ -248,6 +248,8 @@ let importHpReport: string[] = [];
 let syncServerDraft: string | null = null;
 let syncUsernameDraft: string | null = null;
 let syncAccountPassword = "";
+let syncAccountPasswordConfirm = "";
+let syncShowPassword = false;
 let syncAccountBusy = false;
 
 const AVATAR_GRADIENTS = [
@@ -1980,13 +1982,29 @@ function renderSyncStage(): string {
             <div class="field-row">
               <div class="field" style="flex:1">
                 <label>${bi("Nama pengguna", "Username")}</label>
-                <input id="sync-account-username" class="input" placeholder="${bi("Nama pengguna sinkron…", "Sync username…")}" value="${esc(syncUsernameValue)}" ${syncAccountBusy ? "disabled" : ""} />
+                <input id="sync-account-username" class="input" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${bi("Nama pengguna sinkron…", "Sync username…")}" value="${esc(syncUsernameValue)}" ${syncAccountBusy ? "disabled" : ""} />
               </div>
               <div class="field" style="flex:1">
                 <label>${bi("Kata sandi (min. 8 karakter saat daftar)", "Password (min. 8 characters to register)")}</label>
-                <input id="sync-account-password" class="input" type="password" placeholder="${syncLoggedIn ? bi("Sudah tersimpan di komputer ini", "Saved on this computer") : bi("Kata sandi sinkron…", "Sync password…")}" value="${esc(syncAccountPassword)}" ${syncAccountBusy ? "disabled" : ""} />
+                <input id="sync-account-password" class="input" type="${syncShowPassword ? "text" : "password"}" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${syncLoggedIn ? bi("Sudah tersimpan di komputer ini", "Saved on this computer") : bi("Kata sandi sinkron…", "Sync password…")}" value="${esc(syncAccountPassword)}" ${syncAccountBusy ? "disabled" : ""} />
               </div>
             </div>
+            ${
+              syncLoggedIn
+                ? ""
+                : `<div class="field-row">
+              <div class="field" style="flex:1">
+                <label>${bi("Ulangi kata sandi (wajib sama saat Daftar)", "Repeat password (must match to Register)")}</label>
+                <input id="sync-account-password-confirm" class="input" type="${syncShowPassword ? "text" : "password"}" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${bi("Ketik ulang kata sandi yang sama persis…", "Retype the exact same password…")}" value="${esc(syncAccountPasswordConfirm)}" ${syncAccountBusy ? "disabled" : ""} />
+              </div>
+              <div class="field" style="flex:1;justify-content:flex-end">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                  <input type="checkbox" id="sync-show-password" ${syncShowPassword ? "checked" : ""} ${syncAccountBusy ? "disabled" : ""} />
+                  <span>${bi("Tampilkan kata sandi", "Show password")}</span>
+                </label>
+              </div>
+            </div>`
+            }
             <div class="field-row">
               <button class="btn" id="btn-sync-register" ${syncAccountBusy || syncLoggedIn ? "disabled" : ""}>${bi("Daftar", "Register")}</button>
               <button class="btn primary" id="btn-sync-login" ${syncAccountBusy || syncLoggedIn ? "disabled" : ""}>${bi("Masuk", "Sign In")}</button>
@@ -4579,6 +4597,20 @@ function bindEvents(): void {
       syncAccountPassword = syncPasswordInp.value;
     });
   }
+  const syncPasswordConfirmInp = document.getElementById(
+    "sync-account-password-confirm"
+  ) as HTMLInputElement | null;
+  if (syncPasswordConfirmInp) {
+    syncPasswordConfirmInp.addEventListener("input", () => {
+      syncAccountPasswordConfirm = syncPasswordConfirmInp.value;
+    });
+  }
+  document
+    .getElementById("sync-show-password")
+    ?.addEventListener("change", (e) => {
+      syncShowPassword = (e.target as HTMLInputElement).checked;
+      render();
+    });
   const readSyncAccountForm = () => ({
     serverUrl:
       (document.getElementById("sync-account-server") as HTMLInputElement)?.value.trim() ||
@@ -4599,6 +4631,8 @@ function bindEvents(): void {
         syncAccountBusy = false;
         // Kata sandi tidak disimpan di UI sesudah dipakai.
         syncAccountPassword = "";
+        syncAccountPasswordConfirm = "";
+        syncShowPassword = false;
         render();
       }
     });
@@ -4614,6 +4648,16 @@ function bindEvents(): void {
         bi(
           "Kata sandi sinkron minimal 8 karakter. Kata sandi ini kunci enkripsi data sinkron, buat yang panjang dan jangan dibagikan.",
           "Sync password must be at least 8 characters. It is the encryption key for your synced data; make it long and never share it."
+        ),
+        true
+      );
+      return;
+    }
+    if (form.password !== syncAccountPasswordConfirm) {
+      showToast(
+        bi(
+          "Kata sandi ulangan tidak sama. Ketik ulang kata sandi yang sama persis di kedua kolom.",
+          "Repeated password does not match. Retype the exact same password in both fields."
         ),
         true
       );

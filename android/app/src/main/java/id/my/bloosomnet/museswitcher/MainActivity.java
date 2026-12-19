@@ -81,6 +81,8 @@ public class MainActivity extends Activity {
     private EditText syncServerInput;
     private EditText syncUsernameInput;
     private EditText syncPasswordInput;
+    private EditText syncPasswordConfirmInput;
+    private CheckBox syncShowPasswordCheck;
     private TextView syncStatusText;
     private Button syncRegisterButton;
     private Button syncLoginButton;
@@ -950,20 +952,61 @@ public class MainActivity extends Activity {
         syncServerInput.setHint("Server sinkron");
         syncServerInput.setSingleLine(true);
         syncServerInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_URI);
+                | InputType.TYPE_TEXT_VARIATION_URI
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         card.addView(syncServerInput);
 
+        // Username jangan sampai diubah keyboard: tanpa saran, tanpa
+        // autokoreksi, tanpa kapitalisasi otomatis. Username yang beda
+        // satu huruf saja bikin login di perangkat lain gagal.
         syncUsernameInput = new EditText(this);
         syncUsernameInput.setHint("Username sinkron");
         syncUsernameInput.setSingleLine(true);
+        syncUsernameInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        syncUsernameInput.setAutofillHints(View.AUTOFILL_HINT_USERNAME);
         card.addView(syncUsernameInput);
 
         syncPasswordInput = new EditText(this);
         syncPasswordInput.setHint("Kata sandi sinkron");
         syncPasswordInput.setSingleLine(true);
         syncPasswordInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        syncPasswordInput.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
         card.addView(syncPasswordInput);
+
+        // Konfirmasi wajib sama persis saat Daftar, supaya salah ketik
+        // ketahuan sekarang, bukan saat login di PC. Saat Masuk kolom ini
+        // diabaikan.
+        syncPasswordConfirmInput = new EditText(this);
+        syncPasswordConfirmInput.setHint(
+                "Ulangi kata sandi (wajib sama saat Daftar)");
+        syncPasswordConfirmInput.setSingleLine(true);
+        syncPasswordConfirmInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        card.addView(syncPasswordConfirmInput);
+
+        syncShowPasswordCheck = new CheckBox(this);
+        syncShowPasswordCheck.setText("Tampilkan kata sandi");
+        syncShowPasswordCheck.setOnCheckedChangeListener((button, checked) -> {
+            int variation = checked
+                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_PASSWORD;
+            int type = InputType.TYPE_CLASS_TEXT | variation
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            int passSel = syncPasswordInput.getSelectionEnd();
+            syncPasswordInput.setInputType(type);
+            if (passSel >= 0) syncPasswordInput.setSelection(passSel);
+            int confirmSel = syncPasswordConfirmInput.getSelectionEnd();
+            syncPasswordConfirmInput.setInputType(type);
+            if (confirmSel >= 0) {
+                syncPasswordConfirmInput.setSelection(confirmSel);
+            }
+        });
+        card.addView(syncShowPasswordCheck);
 
         LinearLayout authRow = new LinearLayout(this);
         authRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1030,9 +1073,15 @@ public class MainActivity extends Activity {
         syncPasswordInput.setText("");
         syncPasswordInput.setHint(loggedIn
                 ? "Kata sandi tersimpan di HP ini" : "Kata sandi sinkron");
+        syncPasswordConfirmInput.setText("");
+        syncShowPasswordCheck.setChecked(false);
         syncServerInput.setEnabled(!loggedIn);
         syncUsernameInput.setEnabled(!loggedIn);
         syncPasswordInput.setEnabled(!loggedIn);
+        syncPasswordConfirmInput.setVisibility(
+                loggedIn ? View.GONE : View.VISIBLE);
+        syncShowPasswordCheck.setVisibility(
+                loggedIn ? View.GONE : View.VISIBLE);
         syncRegisterButton.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
         syncLoginButton.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
         syncNowButton.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
@@ -1066,6 +1115,13 @@ public class MainActivity extends Activity {
         if (register && password.length() < 8) {
             Toast.makeText(this, "Kata sandi sinkron minimal 8 karakter",
                     Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (register && !password.equals(
+                syncPasswordConfirmInput.getText().toString())) {
+            Toast.makeText(this, "Kata sandi ulangan tidak sama. Ketik ulang "
+                    + "kata sandi yang sama persis di kedua kolom.",
+                    Toast.LENGTH_LONG).show();
             return;
         }
         if (!register && password.isEmpty()) {

@@ -28,8 +28,8 @@ android {
         targetSdk 34
         // Versi APK disamakan dengan desktop mulai 1.7.22.
         // versionCode = mayor*10000 + minor*100 + patch, selalu naik.
-        versionCode 10722
-        versionName "1.7.22"
+        versionCode 10723
+        versionName "1.7.23"
     }
     signingConfigs {
         tetap {
