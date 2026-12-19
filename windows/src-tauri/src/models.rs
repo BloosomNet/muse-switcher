@@ -535,6 +535,73 @@ impl RelayState {
   }
 }
 
+pub const DEFAULT_SYNC_SERVER_URL: &str = "https://sync.bloosomnet.my.id";
+
+pub fn default_sync_server_url() -> String {
+  DEFAULT_SYNC_SERVER_URL.to_string()
+}
+
+/// Login sinkron HP dan PC. Token dan kata sandi hanya tersimpan lokal
+/// di store aplikasi ini; snapshot ke renderer wajib mengosongkannya
+/// (lihat make_snapshot_locked di manager.rs). Kata sandi adalah kunci
+/// enkripsi envelope di server, jadi memang harus disimpan lokal agar
+/// sinkron otomatis bisa jalan; jangan pernah dilog/dikirim polos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncAccountSettings {
+  #[serde(default = "default_sync_server_url")]
+  pub server_url: String,
+  #[serde(default)]
+  pub username: String,
+  #[serde(default)]
+  pub token: String,
+  #[serde(default)]
+  pub password: String,
+  /// Penanda untuk renderer (token sendiri tidak pernah dikirim ke sana).
+  #[serde(default)]
+  pub logged_in: bool,
+  #[serde(default)]
+  pub last_version: i64,
+  #[serde(default)]
+  pub last_sync_at_ms: Option<i64>,
+  #[serde(default)]
+  pub last_sync_message: String,
+  /// Waktu ubah terakhir per akun (id -> ms) untuk gabung sinkron.
+  #[serde(default)]
+  pub account_updated_at: HashMap<String, i64>,
+  /// Akun yang dihapus (id -> ms hapus) supaya penghapusan menyebar.
+  #[serde(default)]
+  pub tombstones: HashMap<String, i64>,
+}
+
+impl Default for SyncAccountSettings {
+  fn default() -> Self {
+    Self {
+      server_url: default_sync_server_url(),
+      username: String::new(),
+      token: String::new(),
+      password: String::new(),
+      logged_in: false,
+      last_version: 0,
+      last_sync_at_ms: None,
+      last_sync_message: String::new(),
+      account_updated_at: HashMap::new(),
+      tombstones: HashMap::new(),
+    }
+  }
+}
+
+/// Metadata gabung sinkron di dalam payload terenkripsi. Opsional agar
+/// file .musebackup lama (tanpa field ini) tetap bisa dibaca.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncMeta {
+  #[serde(default)]
+  pub account_updated_at: HashMap<String, i64>,
+  #[serde(default)]
+  pub tombstones: HashMap<String, i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -568,6 +635,8 @@ pub struct AppSettings {
   /// hanya di penyimpanan lokal aplikasi, jangan dilog/dikirim ke mana pun.
   #[serde(default)]
   pub vpn_config_link: String,
+  #[serde(default)]
+  pub sync_account: SyncAccountSettings,
 }
 
 fn default_system() -> String {
@@ -600,6 +669,7 @@ impl Default for AppSettings {
       auto_check_updates: true,
       relay: RelayConfig::default(),
       vpn_config_link: String::new(),
+      sync_account: SyncAccountSettings::default(),
     }
   }
 }
@@ -793,6 +863,10 @@ pub struct BackupPayload {
   pub plugins: Vec<PluginRecord>,
   #[serde(default)]
   pub site_adapter_overrides: Vec<SiteAdapterConfig>,
+  /// Hanya diisi payload sinkron HP/PC; ekspor file biasa membiarkannya
+  /// kosong dan field-nya tidak ditulis, jadi format file lama utuh.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sync_meta: Option<SyncMeta>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

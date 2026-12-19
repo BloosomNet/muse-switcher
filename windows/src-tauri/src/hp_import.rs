@@ -551,6 +551,7 @@ mod tests {
       skills: vec![],
       plugins: vec![],
       site_adapter_overrides: vec![],
+      sync_meta: None,
     }
   }
 

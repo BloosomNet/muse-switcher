@@ -5,6 +5,7 @@ mod manager;
 mod models;
 mod muse_scripts;
 mod relay;
+mod sync_account;
 mod updater;
 mod vpn;
 mod vpn_config;

@@ -26,10 +26,10 @@ android {
         applicationId "id.my.bloosomnet.museswitcher"
         minSdk 26
         targetSdk 34
-        // Versi APK disamakan dengan desktop mulai 1.7.21.
+        // Versi APK disamakan dengan desktop mulai 1.7.22.
         // versionCode = mayor*10000 + minor*100 + patch, selalu naik.
-        versionCode 10721
-        versionName "1.7.21"
+        versionCode 10722
+        versionName "1.7.22"
     }
     signingConfigs {
         tetap {

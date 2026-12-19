@@ -3,6 +3,9 @@ package id.my.bloosomnet.museswitcher;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -36,8 +39,17 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int REQ_IMPORT_FILE = 2001;
@@ -64,6 +76,25 @@ public class MainActivity extends Activity {
     private String pendingExportReport;
     // APK update yang sudah terverifikasi, menunggu izin pasang aplikasi.
     private File pendingInstallFile;
+
+    // Kartu Login Sinkron.
+    private EditText syncServerInput;
+    private EditText syncUsernameInput;
+    private EditText syncPasswordInput;
+    private TextView syncStatusText;
+    private Button syncRegisterButton;
+    private Button syncLoginButton;
+    private Button syncNowButton;
+    private Button syncLogoutButton;
+    private Button syncDeleteButton;
+
+    // Sinkron satu per satu; permintaan saat sinkron jalan diantrekan sekali.
+    private boolean syncRunning;
+    private boolean syncPending;
+    private boolean syncPendingManual;
+    // Akun yang sedang dibuka di WebActivity, untuk sinkron saat kembali.
+    private String openedProfile;
+    private String openedCookieHash;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -105,7 +136,7 @@ public class MainActivity extends Activity {
             return true;
         });
         root.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(240)));
 
         TextView hint = new TextView(this);
         hint.setText("Ketuk akun untuk membuka. Tekan lama untuk VPN Config "
@@ -113,6 +144,8 @@ public class MainActivity extends Activity {
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(0, dp(10), 0, dp(10));
         root.addView(hint);
+
+        root.addView(buildSyncCard());
 
         Button add = new Button(this);
         add.setText("+ Tambah akun");
@@ -134,11 +167,17 @@ public class MainActivity extends Activity {
         checkUpdate.setOnClickListener(v -> checkForUpdate(true));
         root.addView(checkUpdate);
 
-        setContentView(root);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        setContentView(scroll);
         refresh();
+        refreshSyncCard();
         // Cek update diam-diam saat aplikasi dibuka; hanya menawarkan bila
         // ada versi lebih baru, gagal cek tidak mengganggu.
         checkForUpdate(false);
+        // Sinkron otomatis saat aplikasi dibuka bila sudah login. Gagal
+        // (mis. server belum deploy) hanya tampil di status kartu sinkron.
+        if (SyncStore.isLoggedIn(this)) syncNow(false);
     }
 
     @Override
@@ -151,6 +190,32 @@ public class MainActivity extends Activity {
             pendingInstallFile = null;
             launchInstaller(apk);
         }
+        // Kembali dari WebActivity: sesi akun itu mungkin berubah (login
+        // baru, logout, cookie berganti). Bila cookie berubah, catat
+        // ubahannya supaya versi HP menang saat gabung, lalu sinkron.
+        if (openedProfile != null) {
+            String profile = openedProfile;
+            String hashBefore = openedCookieHash;
+            openedProfile = null;
+            openedCookieHash = null;
+            Accounts.Account account = findByProfile(profile);
+            if (account != null) {
+                String hashAfter = cookieHash(account);
+                if (hashAfter != null && !hashAfter.equals(hashBefore)) {
+                    SyncStore.stampUpdated(this,
+                            SyncStore.syncIdFor(this, profile),
+                            System.currentTimeMillis());
+                }
+            }
+            if (SyncStore.isLoggedIn(this)) syncNow(false);
+        }
+    }
+
+    private Accounts.Account findByProfile(String profile) {
+        for (Accounts.Account a : Accounts.load(this)) {
+            if (a.profile.equals(profile)) return a;
+        }
+        return null;
     }
 
     private void refresh() {
@@ -166,6 +231,10 @@ public class MainActivity extends Activity {
     }
 
     private void open(Accounts.Account a) {
+        // Ingat sidik cookie sebelum dibuka; dibandingkan saat kembali
+        // untuk tahu sesi berubah atau tidak (lihat onResume).
+        openedProfile = a.profile;
+        openedCookieHash = cookieHash(a);
         Intent i = new Intent(this, WebActivity.class);
         i.putExtra(WebActivity.EXTRA_NAME, a.name);
         i.putExtra(WebActivity.EXTRA_PROFILE, a.profile);
@@ -185,9 +254,15 @@ public class MainActivity extends Activity {
                         Toast.makeText(this, "Nama akun kosong", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    accounts.add(new Accounts.Account(name, Accounts.profileId(name, accounts)));
+                    Accounts.Account added = new Accounts.Account(name,
+                            Accounts.profileId(name, accounts));
+                    accounts.add(added);
                     Accounts.save(this, accounts);
+                    SyncStore.stampUpdated(this,
+                            SyncStore.syncIdFor(this, added.profile),
+                            System.currentTimeMillis());
                     refresh();
+                    if (SyncStore.isLoggedIn(this)) syncNow(false);
                 })
                 .setNegativeButton("Batal", null)
                 .show();
@@ -267,7 +342,10 @@ public class MainActivity extends Activity {
         if (existing != null) {
             builder.setNeutralButton("Hapus Config", (d, w) -> {
                 Accounts.clearVpnConfig(this, a.profile);
+                SyncStore.stampUpdated(this, SyncStore.syncIdFor(this, a.profile),
+                        System.currentTimeMillis());
                 refresh();
+                if (SyncStore.isLoggedIn(this)) syncNow(false);
                 Toast.makeText(this, "Config VPN akun " + a.name + " dihapus",
                         Toast.LENGTH_SHORT).show();
             });
@@ -288,7 +366,10 @@ public class MainActivity extends Activity {
                 return;
             }
             Accounts.saveVpnConfig(this, a.profile, link);
+            SyncStore.stampUpdated(this, SyncStore.syncIdFor(this, a.profile),
+                    System.currentTimeMillis());
             refresh();
+            if (SyncStore.isLoggedIn(this)) syncNow(false);
             dialog.dismiss();
             StringBuilder msg = new StringBuilder();
             msg.append("Config ").append(parsed.label)
@@ -307,15 +388,22 @@ public class MainActivity extends Activity {
                 .setMessage("Profil cookie akun ini juga dihapus, loginnya hilang. "
                         + "Config VPN akun ini ikut dihapus.")
                 .setPositiveButton("Hapus", (d, w) -> {
+                    // Tombstone dicatat sebelum pemetaan dibuang, supaya
+                    // penghapusan ini menyebar ke PC saat sinkron.
+                    String syncId = SyncStore.syncIdFor(this, a.profile);
                     accounts.remove(a);
                     Accounts.save(this, accounts);
                     Accounts.clearVpnConfig(this, a.profile);
+                    SyncStore.stampDeleted(this, syncId,
+                            System.currentTimeMillis());
+                    SyncStore.removeMapping(this, a.profile);
                     if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                         try {
                             ProfileStore.getInstance().deleteProfile(a.profile);
                         } catch (Exception ignored) { }
                     }
                     refresh();
+                    if (SyncStore.isLoggedIn(this)) syncNow(false);
                 })
                 .setNegativeButton("Batal", null)
                 .show();
@@ -541,6 +629,13 @@ public class MainActivity extends Activity {
                     .setMessage(msg.toString())
                     .setPositiveButton("OK", null)
                     .show();
+            // Akun hasil impor adalah ubahan lokal: catat dan sinkronkan.
+            long now = System.currentTimeMillis();
+            for (String[] step : plan) {
+                SyncStore.stampUpdated(this,
+                        SyncStore.syncIdFor(this, step[0]), now);
+            }
+            if (SyncStore.isLoggedIn(this)) syncNow(false);
         };
         next[0] = () -> {
             if (idx[0] >= plan.size()) {
@@ -817,6 +912,660 @@ public class MainActivity extends Activity {
                             + "Switcher desktop dengan kata sandi ekspor tadi. "
                             + "Hapus salinan file-nya sesudah impor berhasil."));
         }).start();
+    }
+
+    // ---- Login + sinkron akun HP ⇄ PC ----
+
+    private View buildSyncCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(14);
+        card.setPadding(pad, pad, pad, pad);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), Color.GRAY);
+        card.setBackground(bg);
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.setMargins(0, dp(4), 0, dp(12));
+        card.setLayoutParams(cardParams);
+
+        TextView title = new TextView(this);
+        title.setText("Login Sinkron (HP ⇄ PC)");
+        title.setTextSize(18);
+        title.setTypeface(null, Typeface.BOLD);
+        card.addView(title);
+
+        TextView info = new TextView(this);
+        info.setText("Daftar sekali, lalu masuk dengan username dan kata sandi "
+                + "yang sama di Muse Switcher PC dan HP ini. Akun, sesi login, "
+                + "dan VPN Config per akun akan sama di kedua perangkat. "
+                + "Data di server terenkripsi kata sandimu; server tidak bisa "
+                + "membacanya.");
+        info.setPadding(0, dp(6), 0, dp(8));
+        card.addView(info);
+
+        syncServerInput = new EditText(this);
+        syncServerInput.setHint("Server sinkron");
+        syncServerInput.setSingleLine(true);
+        syncServerInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_URI);
+        card.addView(syncServerInput);
+
+        syncUsernameInput = new EditText(this);
+        syncUsernameInput.setHint("Username sinkron");
+        syncUsernameInput.setSingleLine(true);
+        card.addView(syncUsernameInput);
+
+        syncPasswordInput = new EditText(this);
+        syncPasswordInput.setHint("Kata sandi sinkron");
+        syncPasswordInput.setSingleLine(true);
+        syncPasswordInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        card.addView(syncPasswordInput);
+
+        LinearLayout authRow = new LinearLayout(this);
+        authRow.setOrientation(LinearLayout.HORIZONTAL);
+        syncRegisterButton = new Button(this);
+        syncRegisterButton.setText("Daftar");
+        syncRegisterButton.setOnClickListener(v -> syncAuth(true));
+        syncLoginButton = new Button(this);
+        syncLoginButton.setText("Masuk");
+        syncLoginButton.setOnClickListener(v -> syncAuth(false));
+        authRow.addView(syncRegisterButton, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        authRow.addView(syncLoginButton, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(authRow);
+
+        syncNowButton = new Button(this);
+        syncNowButton.setText("Sinkron Sekarang");
+        syncNowButton.setOnClickListener(v -> syncNow(true));
+        card.addView(syncNowButton);
+
+        LinearLayout sessionRow = new LinearLayout(this);
+        sessionRow.setOrientation(LinearLayout.HORIZONTAL);
+        syncLogoutButton = new Button(this);
+        syncLogoutButton.setText("Keluar");
+        syncLogoutButton.setOnClickListener(v -> syncLogout());
+        syncDeleteButton = new Button(this);
+        syncDeleteButton.setText("Hapus Akun Sinkron");
+        syncDeleteButton.setOnClickListener(v -> confirmDeleteSyncAccount());
+        sessionRow.addView(syncLogoutButton, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sessionRow.addView(syncDeleteButton, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(sessionRow);
+
+        syncStatusText = new TextView(this);
+        syncStatusText.setPadding(0, dp(8), 0, dp(8));
+        card.addView(syncStatusText);
+
+        TextView warn = new TextView(this);
+        warn.setTextSize(12);
+        warn.setText("PERINGATAN: kata sandi sinkron adalah kunci semua "
+                + "akunmu. Lupa kata sandi berarti data sinkron tidak bisa "
+                + "dibuka lagi, tidak ada reset dan server tidak bisa "
+                + "membantu. Jangan bagikan username + kata sandi ini ke "
+                + "siapa pun: siapa pun yang punya keduanya bisa mengambil "
+                + "semua sesi akunmu tanpa login. Kata sandi tersimpan di "
+                + "penyimpanan privat aplikasi ini supaya sinkron otomatis "
+                + "jalan, jadi kunci layar HP-mu juga penting.");
+        card.addView(warn);
+        return card;
+    }
+
+    private void refreshSyncCard() {
+        if (syncStatusText == null) return;
+        boolean loggedIn = SyncStore.isLoggedIn(this);
+        // Isian user yang belum tersimpan (mis. sesudah gagal masuk) jangan
+        // ditimpa nilai tersimpan.
+        if (loggedIn || syncServerInput.getText().toString().trim().isEmpty()) {
+            syncServerInput.setText(SyncStore.server(this));
+        }
+        if (loggedIn || syncUsernameInput.getText().toString().trim().isEmpty()) {
+            syncUsernameInput.setText(SyncStore.username(this));
+        }
+        syncPasswordInput.setText("");
+        syncPasswordInput.setHint(loggedIn
+                ? "Kata sandi tersimpan di HP ini" : "Kata sandi sinkron");
+        syncServerInput.setEnabled(!loggedIn);
+        syncUsernameInput.setEnabled(!loggedIn);
+        syncPasswordInput.setEnabled(!loggedIn);
+        syncRegisterButton.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
+        syncLoginButton.setVisibility(loggedIn ? View.GONE : View.VISIBLE);
+        syncNowButton.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+        syncLogoutButton.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+        syncDeleteButton.setVisibility(loggedIn ? View.VISIBLE : View.GONE);
+        syncNowButton.setEnabled(!syncRunning);
+
+        String lastStatus = SyncStore.lastStatus(this);
+        if (loggedIn) {
+            String head = "Login sebagai " + SyncStore.username(this)
+                    + " di " + SyncStore.server(this) + ".";
+            syncStatusText.setText(lastStatus.isEmpty()
+                    ? head + "\nBelum pernah sinkron dari HP ini."
+                    : head + "\n" + lastStatus);
+        } else {
+            syncStatusText.setText(lastStatus.isEmpty()
+                    ? "Belum login sinkron."
+                    : lastStatus);
+        }
+    }
+
+    private void syncAuth(boolean register) {
+        String username = SyncClient.normalizeUsername(
+                syncUsernameInput.getText().toString());
+        String password = syncPasswordInput.getText().toString();
+        if (username.isEmpty() || username.contains(" ")) {
+            Toast.makeText(this, "Username sinkron kosong atau mengandung spasi",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (register && password.length() < 8) {
+            Toast.makeText(this, "Kata sandi sinkron minimal 8 karakter",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!register && password.isEmpty()) {
+            Toast.makeText(this, "Kata sandi sinkron kosong",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String server;
+        try {
+            server = SyncClient.normalizeServer(
+                    syncServerInput.getText().toString());
+        } catch (SyncClient.SyncException e) {
+            showMessage("Login Sinkron", e.getMessage());
+            return;
+        }
+        syncRegisterButton.setEnabled(false);
+        syncLoginButton.setEnabled(false);
+        syncStatusText.setText(register
+                ? "Mendaftarkan akun sinkron..." : "Masuk ke sinkron...");
+        new Thread(() -> {
+            try {
+                SyncClient.AuthResult result = register
+                        ? SyncClient.register(server, username, password)
+                        : SyncClient.login(server, username, password);
+                runOnUiThread(() -> {
+                    SyncStore.saveSession(this, server, result.username,
+                            result.token, password);
+                    SyncStore.saveStatus(this, register
+                            ? "Akun sinkron dibuat. Sinkron pertama jalan..."
+                            : "Berhasil masuk. Sinkron jalan...");
+                    syncRegisterButton.setEnabled(true);
+                    syncLoginButton.setEnabled(true);
+                    refreshSyncCard();
+                    Toast.makeText(this, "Login sinkron sebagai "
+                            + result.username, Toast.LENGTH_SHORT).show();
+                    syncNow(false);
+                });
+            } catch (SyncClient.SyncException e) {
+                runOnUiThread(() -> {
+                    SyncStore.saveStatus(this, (register
+                            ? "Daftar gagal: " : "Masuk gagal: ")
+                            + e.getMessage());
+                    syncRegisterButton.setEnabled(true);
+                    syncLoginButton.setEnabled(true);
+                    refreshSyncCard();
+                    showMessage(register ? "Daftar sinkron gagal"
+                            : "Masuk sinkron gagal", e.getMessage());
+                });
+            }
+        }).start();
+    }
+
+    private void syncLogout() {
+        SyncStore.clearSession(this);
+        SyncStore.saveStatus(this, "Sudah keluar dari sinkron. "
+                + "Akun lokal tetap ada di HP ini dan tidak berubah.");
+        refreshSyncCard();
+        Toast.makeText(this, "Keluar dari sinkron", Toast.LENGTH_SHORT).show();
+    }
+
+    private void confirmDeleteSyncAccount() {
+        new AlertDialog.Builder(this)
+                .setTitle("Hapus akun sinkron dari server?")
+                .setMessage("Data sinkron terenkripsi untuk username "
+                        + SyncStore.username(this) + " di "
+                        + SyncStore.server(this) + " akan dihapus dari server. "
+                        + "Perangkat lain yang login username ini tidak akan "
+                        + "bisa sinkron lagi. Akun lokal di HP ini tetap ada.\n\n"
+                        + "Ini tidak bisa dibatalkan.")
+                .setPositiveButton("Hapus dari Server", (d, w) -> {
+                    String server = SyncStore.server(this);
+                    String token = SyncStore.token(this);
+                    syncStatusText.setText("Menghapus akun sinkron dari server...");
+                    new Thread(() -> {
+                        try {
+                            SyncClient.deleteAccount(server, token);
+                            runOnUiThread(() -> {
+                                SyncStore.clearSession(this);
+                                SyncStore.saveStatus(this,
+                                        "Akun sinkron sudah dihapus dari server. "
+                                                + "Akun lokal tetap ada di HP ini.");
+                                refreshSyncCard();
+                            });
+                        } catch (SyncClient.SyncException e) {
+                            runOnUiThread(() -> {
+                                SyncStore.saveStatus(this,
+                                        "Hapus akun sinkron gagal: "
+                                                + e.getMessage());
+                                refreshSyncCard();
+                                showMessage("Hapus akun sinkron gagal",
+                                        e.getMessage());
+                            });
+                        }
+                    }).start();
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    /** Potret akun lokal untuk satu putaran sinkron (dibuat di UI thread). */
+    private static final class SyncSnapshot {
+        final List<SyncMerge.Account> accounts = new ArrayList<>();
+        final Map<String, String> profileBySyncId = new LinkedHashMap<>();
+        SyncMerge.Meta meta;
+    }
+
+    private static final class SyncOutcome {
+        SyncSnapshot snapshot;
+        SyncMerge.Result result;
+        long newVersion;
+    }
+
+    private SyncSnapshot collectSyncSnapshot() {
+        List<Accounts.Account> local = Accounts.load(this);
+        List<BackupExport.ExportAccount> exported = collectExportAccounts(local);
+        SyncSnapshot snapshot = new SyncSnapshot();
+        snapshot.meta = SyncStore.loadMeta(this);
+        for (int i = 0; i < local.size(); i++) {
+            Accounts.Account a = local.get(i);
+            String syncId = SyncStore.syncIdFor(this, a.profile);
+            SyncMerge.Account account = new SyncMerge.Account(syncId, a.name);
+            account.vpnConfigLink = Accounts.loadVpnConfig(this, a.profile);
+            // Cookie dari CookieManager hanya nama=nilai per host, sama
+            // seperti ekspor ke PC: path "/", secure, atribut lain kosong.
+            for (BackupExport.ExportCookie c : exported.get(i).cookies) {
+                SyncMerge.Cookie cookie = new SyncMerge.Cookie();
+                cookie.name = c.name;
+                cookie.value = c.value;
+                cookie.domain = c.domain;
+                cookie.path = "/";
+                cookie.secure = true;
+                account.cookies.add(cookie);
+            }
+            snapshot.accounts.add(account);
+            snapshot.profileBySyncId.put(syncId, a.profile);
+        }
+        return snapshot;
+    }
+
+    /** Sidik cookie akun ini, untuk mendeteksi sesi berubah di WebActivity. */
+    private String cookieHash(Accounts.Account a) {
+        try {
+            List<Accounts.Account> one = new ArrayList<>();
+            one.add(a);
+            BackupExport.ExportAccount exported = collectExportAccounts(one).get(0);
+            List<String> parts = new ArrayList<>();
+            for (BackupExport.ExportCookie c : exported.cookies) {
+                parts.add(c.domain + "\n" + c.name + "=" + c.value);
+            }
+            java.util.Collections.sort(parts);
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String part : parts) {
+                digest.update(part.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest.digest()) {
+                sb.append(String.format(Locale.ROOT, "%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Satu putaran sinkron: GET blob, dekripsi, gabung per akun, enkripsi,
+     * PUT. Konflik 409 diulangi sekali dari GET. Kegagalan server (termasuk
+     * server belum deploy) hanya mengubah status, tidak mengganggu akun.
+     */
+    private void syncNow(boolean manual) {
+        if (!SyncStore.isLoggedIn(this)) {
+            if (manual) {
+                Toast.makeText(this, "Login sinkron dulu",
+                        Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (syncRunning) {
+            syncPending = true;
+            syncPendingManual = syncPendingManual || manual;
+            return;
+        }
+        SyncSnapshot snapshot;
+        try {
+            snapshot = collectSyncSnapshot();
+        } catch (Exception e) {
+            syncFailed(manual, "Cookie akun tidak bisa dibaca dari profil "
+                    + "WebView HP ini, sinkron dibatalkan.");
+            return;
+        }
+        syncRunning = true;
+        if (syncNowButton != null) syncNowButton.setEnabled(false);
+        if (syncStatusText != null) syncStatusText.setText("Sedang sinkron...");
+        String server = SyncStore.server(this);
+        String token = SyncStore.token(this);
+        String password = SyncStore.password(this);
+        new Thread(() -> {
+            try {
+                SyncOutcome outcome = runSyncRound(snapshot, server, token, password);
+                runOnUiThread(() -> applySyncResult(outcome, manual));
+            } catch (SyncClient.SyncException e) {
+                runOnUiThread(() -> syncFailed(manual, e.getMessage()));
+            } catch (Exception e) {
+                runOnUiThread(() -> syncFailed(manual,
+                        "Sinkron gagal karena gangguan tak terduga. "
+                                + "Akun lokal tidak berubah."));
+            }
+        }).start();
+    }
+
+    /** Jalan di thread latar. */
+    private SyncOutcome runSyncRound(SyncSnapshot snapshot, String server,
+                                     String token, String password)
+            throws SyncClient.SyncException {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            SyncClient.BlobResult blob = SyncClient.getBlob(server, token);
+            SyncMerge.Payload remote = null;
+            if (blob.envelopeJson != null) {
+                String payloadJson = SyncClient.decryptEnvelope(
+                        password, blob.envelopeJson);
+                remote = SyncMerge.parsePayload(payloadJson);
+            }
+            adoptRemoteAccountsByName(snapshot, remote);
+            long now = System.currentTimeMillis();
+            SyncMerge.Result merged = SyncMerge.merge(
+                    snapshot.accounts, snapshot.meta, remote, now);
+            String payloadJson = SyncMerge.buildPayloadJson(merged.accounts,
+                    merged.meta, remote == null ? null : remote.extras, now);
+            int cookieAccountCount = 0;
+            for (SyncMerge.Account a : merged.accounts) {
+                if (!a.cookies.isEmpty()) cookieAccountCount++;
+            }
+            String envelope = SyncClient.encryptEnvelope(password, payloadJson,
+                    now, merged.accounts.size(), cookieAccountCount);
+            try {
+                long newVersion = SyncClient.putBlob(
+                        server, token, blob.version, envelope);
+                SyncOutcome outcome = new SyncOutcome();
+                outcome.snapshot = snapshot;
+                outcome.result = merged;
+                outcome.newVersion = newVersion;
+                return outcome;
+            } catch (SyncClient.ConflictException e) {
+                if (attempt == 1) {
+                    throw new SyncClient.SyncException(
+                            "Sinkron bentrok dua kali dengan perangkat lain. "
+                                    + "Ketuk Sinkron Sekarang untuk mencoba lagi.");
+                }
+                // Perangkat lain baru saja mengunggah: GET + gabung ulang.
+            }
+        }
+        throw new SyncClient.SyncException("Sinkron gagal. Coba lagi nanti.");
+    }
+
+    /**
+     * Akun PC yang namanya sama persis dengan akun HP yang belum terpetakan
+     * dianggap akun yang sama: profil HP diikat ke id PC, jadi tidak dobel
+     * saat pertama kali sinkron. Jalan di thread latar; pemetaan disimpan
+     * langsung supaya tidak hilang bila putaran ini gagal sesudahnya.
+     */
+    private void adoptRemoteAccountsByName(SyncSnapshot snapshot,
+                                           SyncMerge.Payload remote) {
+        if (remote == null) return;
+        Map<String, String> mapping = SyncStore.loadMapping(this);
+        boolean changed = false;
+        for (SyncMerge.Account remoteAccount : remote.accounts) {
+            if (snapshot.profileBySyncId.containsKey(remoteAccount.id)) continue;
+            for (SyncMerge.Account local : snapshot.accounts) {
+                String profile = snapshot.profileBySyncId.get(local.id);
+                if (profile == null) continue;
+                // Hanya akun asli HP yang belum terikat id PC.
+                if (!local.id.equals("hp-" + profile)) continue;
+                if (mapping.containsKey(profile)) continue;
+                if (!local.alias.equalsIgnoreCase(remoteAccount.alias)) continue;
+                mapping.put(profile, remoteAccount.id);
+                snapshot.profileBySyncId.remove(local.id);
+                snapshot.profileBySyncId.put(remoteAccount.id, profile);
+                Long updatedAt = snapshot.meta.accountUpdatedAt.remove(local.id);
+                if (updatedAt != null) {
+                    snapshot.meta.accountUpdatedAt.put(remoteAccount.id, updatedAt);
+                }
+                local.id = remoteAccount.id;
+                changed = true;
+                break;
+            }
+        }
+        if (changed) SyncStore.saveMapping(this, mapping);
+    }
+
+    /** Terapkan hasil gabungan ke daftar lokal. Jalan di UI thread. */
+    private void applySyncResult(SyncOutcome outcome, boolean manual) {
+        long now = System.currentTimeMillis();
+        List<Accounts.Account> current = Accounts.load(this);
+        Set<String> currentProfiles = new HashSet<>();
+        for (Accounts.Account a : current) currentProfiles.add(a.profile);
+        Set<String> snapshotProfiles =
+                new HashSet<>(outcome.snapshot.profileBySyncId.values());
+
+        Map<String, String> mapping = SyncStore.loadMapping(this);
+        Map<String, String> profileBySyncId =
+                new HashMap<>(outcome.snapshot.profileBySyncId);
+        for (Map.Entry<String, String> e : mapping.entrySet()) {
+            if (currentProfiles.contains(e.getKey())) {
+                profileBySyncId.put(e.getValue(), e.getKey());
+            }
+        }
+
+        // Akun yang dihapus user selagi sinkron jalan tidak dihidupkan lagi.
+        Set<String> deletedDuringSync = new HashSet<>();
+        for (Map.Entry<String, String> e
+                : outcome.snapshot.profileBySyncId.entrySet()) {
+            if (!currentProfiles.contains(e.getValue())
+                    && !outcome.result.deleteLocal.contains(e.getKey())) {
+                deletedDuringSync.add(e.getKey());
+            }
+        }
+
+        // Catatan ubahan/hapus yang dicatat selagi sinkron jalan dipertahankan.
+        SyncMerge.Meta meta = outcome.result.meta.copy();
+        SyncMerge.Meta currentMeta = SyncStore.loadMeta(this);
+        for (Map.Entry<String, Long> e : currentMeta.accountUpdatedAt.entrySet()) {
+            if (e.getValue() > meta.updatedAt(e.getKey())) {
+                meta.accountUpdatedAt.put(e.getKey(), e.getValue());
+            }
+        }
+        for (Map.Entry<String, Long> e : currentMeta.tombstones.entrySet()) {
+            if (e.getValue() > meta.tombstoneAt(e.getKey())) {
+                meta.tombstones.put(e.getKey(), e.getValue());
+            }
+        }
+
+        List<Accounts.Account> taken = new ArrayList<>(current);
+        List<Accounts.Account> finalAccounts = new ArrayList<>();
+        Set<String> handledProfiles = new HashSet<>();
+        List<Object[]> installPlan = new ArrayList<>(); // profil, akun, timpa?
+        int created = 0, updated = 0, deleted = 0;
+        for (SyncMerge.Account merged : outcome.result.accounts) {
+            if (deletedDuringSync.contains(merged.id)) {
+                meta.tombstones.put(merged.id, now);
+                meta.accountUpdatedAt.remove(merged.id);
+                continue;
+            }
+            String profile = profileBySyncId.get(merged.id);
+            boolean existed = profile != null && currentProfiles.contains(profile);
+            if (!existed) {
+                profile = Accounts.profileId(merged.alias, taken);
+                created++;
+            }
+            Accounts.Account account = new Accounts.Account(merged.alias, profile);
+            finalAccounts.add(account);
+            taken.add(account);
+            handledProfiles.add(profile);
+            mapping.put(profile, merged.id);
+            if (outcome.result.installFromRemote.contains(merged.id)) {
+                if (existed) updated++;
+                if (merged.vpnConfigLink != null) {
+                    Accounts.saveVpnConfig(this, profile, merged.vpnConfigLink);
+                } else {
+                    Accounts.clearVpnConfig(this, profile);
+                }
+                // Sesi profil diganti persis sesi hasil gabungan, kecuali
+                // hasil gabungan memang tidak punya cookie sama sekali.
+                installPlan.add(new Object[]{profile, merged,
+                        !merged.cookies.isEmpty()});
+            }
+        }
+        for (String syncId : outcome.result.deleteLocal) {
+            String profile = profileBySyncId.get(syncId);
+            if (profile != null && currentProfiles.contains(profile)
+                    && !handledProfiles.contains(profile)) {
+                deleted++;
+                Accounts.clearVpnConfig(this, profile);
+                if (WebViewFeature.isFeatureSupported(
+                        WebViewFeature.MULTI_PROFILE)) {
+                    try {
+                        ProfileStore.getInstance().deleteProfile(profile);
+                    } catch (Exception ignored) { }
+                }
+            }
+            mapping.values().removeIf(syncId::equals);
+        }
+        // Akun yang ditambah user selagi sinkron jalan tetap dipertahankan;
+        // putaran berikutnya yang mengunggahnya.
+        boolean guardChanged = !deletedDuringSync.isEmpty();
+        for (Accounts.Account a : current) {
+            if (!snapshotProfiles.contains(a.profile)
+                    && !handledProfiles.contains(a.profile)) {
+                finalAccounts.add(a);
+                guardChanged = true;
+            }
+        }
+
+        Accounts.save(this, finalAccounts);
+        SyncStore.saveMapping(this, mapping);
+        SyncStore.saveMeta(this, meta);
+        StringBuilder status = new StringBuilder();
+        status.append("Sinkron terakhir: ").append(formatSyncTime(now))
+                .append(" • ").append(finalAccounts.size()).append(" akun")
+                .append(" • versi ").append(outcome.newVersion).append(".");
+        if (created > 0) status.append(" ").append(created).append(" akun baru dari PC.");
+        if (updated > 0) status.append(" ").append(updated).append(" akun diperbarui dari PC.");
+        if (deleted > 0) status.append(" ").append(deleted).append(" akun dihapus mengikuti PC.");
+        SyncStore.saveSyncResult(this, outcome.newVersion, now, status.toString());
+        refresh();
+        refreshSyncCard();
+        final boolean needAnotherRound = guardChanged;
+        installRemoteCookies(installPlan, () -> finishSync(needAnotherRound));
+    }
+
+    /** Pasang cookie akun yang versi PC-nya menang, satu per satu. */
+    private void installRemoteCookies(List<Object[]> plan, Runnable done) {
+        if (plan.isEmpty()) {
+            done.run();
+            return;
+        }
+        int[] idx = {0};
+        boolean[] finished = {false};
+        Runnable finish = () -> {
+            if (finished[0]) return;
+            finished[0] = true;
+            refresh();
+            done.run();
+        };
+        Runnable[] next = new Runnable[1];
+        next[0] = () -> {
+            if (idx[0] >= plan.size()) {
+                finish.run();
+                return;
+            }
+            Object[] step = plan.get(idx[0]++);
+            String profile = (String) step[0];
+            SyncMerge.Account merged = (SyncMerge.Account) step[1];
+            boolean overwrite = (Boolean) step[2];
+            List<BackupImport.CookieData> cookies = new ArrayList<>();
+            for (SyncMerge.Cookie c : merged.cookies) {
+                BackupImport.CookieData cd = toCookieData(c);
+                if (cd != null) cookies.add(cd);
+            }
+            try {
+                BackupImport.installCookies(profile, cookies, overwrite,
+                        (installed, total) -> next[0].run());
+            } catch (Exception e) {
+                next[0].run();
+            }
+        };
+        next[0].run();
+        // Jaga-jaga bila callback cookie tidak pernah kembali.
+        new Handler(Looper.getMainLooper()).postDelayed(finish, 30_000);
+    }
+
+    /** Cookie hasil sinkron -> bentuk yang bisa dipasang CookieManager. */
+    private BackupImport.CookieData toCookieData(SyncMerge.Cookie c) {
+        String host = c.domain.startsWith(".")
+                ? c.domain.substring(1) : c.domain;
+        if (!BackupImport.isAllowedHost(host.toLowerCase(Locale.ROOT))) {
+            return null;
+        }
+        long nowSec = System.currentTimeMillis() / 1000;
+        if (!c.session && c.expirationDate > 0 && c.expirationDate <= nowSec) {
+            return null;
+        }
+        BackupImport.CookieData cd = new BackupImport.CookieData();
+        cd.name = c.name;
+        cd.value = c.value;
+        cd.domain = c.domain;
+        cd.path = c.path;
+        cd.secure = c.secure;
+        cd.httpOnly = c.httpOnly;
+        cd.hostOnly = c.hostOnly;
+        cd.session = c.session;
+        cd.sameSite = c.sameSite;
+        cd.expirationDate = c.expirationDate;
+        return cd;
+    }
+
+    private void syncFailed(boolean manual, String message) {
+        SyncStore.saveStatus(this, "Sinkron gagal (" + formatSyncTime(
+                System.currentTimeMillis()) + "): " + message);
+        refreshSyncCard();
+        if (manual) showMessage("Sinkron gagal", message);
+        finishSync(false);
+    }
+
+    private void finishSync(boolean needAnotherRound) {
+        syncRunning = false;
+        if (syncNowButton != null) syncNowButton.setEnabled(true);
+        if (syncPending) {
+            boolean manual = syncPendingManual;
+            syncPending = false;
+            syncPendingManual = false;
+            syncNow(manual);
+        } else if (needAnotherRound && SyncStore.isLoggedIn(this)) {
+            syncNow(false);
+        }
+    }
+
+    private String formatSyncTime(long ms) {
+        return new SimpleDateFormat("d MMM yyyy HH.mm",
+                new Locale("id", "ID")).format(new Date(ms));
     }
 
     // ---- Update otomatis dari GitHub Releases ----

@@ -1,0 +1,12 @@
+{
+  "description": "Cloudflare Worker sinkronisasi Muse Switcher (envelope terenkripsi, server buta)",
+  "name": "muse-switcher-sync-worker",
+  "private": true,
+  "scripts": {
+    "deploy": "npx wrangler deploy",
+    "dev": "npx wrangler dev",
+    "test": "node --test test/worker.test.mjs test/e2e-two-clients.test.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

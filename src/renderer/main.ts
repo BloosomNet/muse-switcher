@@ -243,6 +243,12 @@ let importHpPassphrase = "";
 let importHpConflictMode: "overwrite" | "skip" = "overwrite";
 let importHpSummary = "";
 let importHpReport: string[] = [];
+// Login sinkron HP dan PC: draft form; kata sandi tidak disimpan di UI
+// sesudah tombol ditekan (tersimpan hanya di store lokal desktop).
+let syncServerDraft: string | null = null;
+let syncUsernameDraft: string | null = null;
+let syncAccountPassword = "";
+let syncAccountBusy = false;
 
 const AVATAR_GRADIENTS = [
   "linear-gradient(135deg, #0058d6, #2589ff)",
@@ -1814,6 +1820,22 @@ function renderSkillsPluginsStage(): string {
 function renderSyncStage(): string {
   if (!snapshot) return `<main class="stage"></main>`;
   const wd = snapshot.settings.webdav;
+  const syncAcc = snapshot.settings.syncAccount;
+  const syncLoggedIn = Boolean(syncAcc?.loggedIn);
+  const syncServerValue =
+    syncServerDraft ?? syncAcc?.serverUrl ?? "https://sync.bloosomnet.my.id";
+  const syncUsernameValue = syncUsernameDraft ?? syncAcc?.username ?? "";
+  const syncLastAt = syncAcc?.lastSyncAtMs
+    ? new Date(syncAcc.lastSyncAtMs).toLocaleString(
+        resolveLang(languagePref) === "en-US" ? "en-US" : "id-ID"
+      )
+    : "";
+  const syncStatusText = syncLoggedIn
+    ? bi(
+        `Masuk sebagai ${syncAcc?.username || syncUsernameValue}`,
+        `Signed in as ${syncAcc?.username || syncUsernameValue}`
+      )
+    : bi("Belum masuk", "Not signed in");
   const exportAccounts = snapshot.accounts;
   const exportSelectedCount = exportAccounts.filter(
     (a) => exportSelectedAccountIds === null || exportSelectedAccountIds.has(a.id)
@@ -1938,6 +1960,45 @@ function renderSyncStage(): string {
                 : ""
             }
           </div>
+
+          ${
+            isWinPlatform()
+              ? `<div class="panel-card">
+            <div class="panel-card-title">${ICO.sync} ${bi("Login Sinkron HP dan PC", "Phone and PC Sync Login")}</div>
+            <div class="panel-card-desc">${bi(
+              "Masuk dengan nama pengguna dan kata sandi yang sama di HP dan PC, akun Muse beserta sesi masuknya (cookie), proxy, dan config VPN tersinkron otomatis: saat aplikasi dibuka, sesudah akun ditambah/diubah/dihapus, atau lewat tombol Sinkron Sekarang. Data di server terenkripsi end-to-end di perangkat ini; server hanya menyimpan data terenkripsi dan tidak bisa membacanya.",
+              "Sign in with the same username and password on your phone and PC, and your Muse accounts with their sessions (cookies), proxies, and VPN configs sync automatically: when the app opens, after accounts are added/changed/deleted, or via Sync Now. Data on the server is end-to-end encrypted on this device; the server only stores encrypted data and cannot read it."
+            )}</div>
+            <div class="notice-bar error" style="margin:0">${bi(
+              "Kata sandi ini adalah kunci enkripsi data sinkronmu. Kalau lupa, data terkunci dan tidak bisa dibuka lagi, tidak ada cara memulihkannya. Jangan berikan kata sandi ini ke siapa pun, dan jangan pakai kata sandi yang sama dengan akun lain.",
+              "This password is the encryption key for your synced data. If you forget it, the data stays locked and cannot be opened again; there is no way to recover it. Never share this password with anyone, and do not reuse a password from another account."
+            )}</div>
+            <div class="field">
+              <label>${bi("Alamat server sinkron", "Sync server address")}</label>
+              <input id="sync-account-server" class="input" placeholder="https://sync.bloosomnet.my.id" value="${esc(syncServerValue)}" ${syncAccountBusy ? "disabled" : ""} />
+            </div>
+            <div class="field-row">
+              <div class="field" style="flex:1">
+                <label>${bi("Nama pengguna", "Username")}</label>
+                <input id="sync-account-username" class="input" placeholder="${bi("Nama pengguna sinkron…", "Sync username…")}" value="${esc(syncUsernameValue)}" ${syncAccountBusy ? "disabled" : ""} />
+              </div>
+              <div class="field" style="flex:1">
+                <label>${bi("Kata sandi (min. 8 karakter saat daftar)", "Password (min. 8 characters to register)")}</label>
+                <input id="sync-account-password" class="input" type="password" placeholder="${syncLoggedIn ? bi("Sudah tersimpan di komputer ini", "Saved on this computer") : bi("Kata sandi sinkron…", "Sync password…")}" value="${esc(syncAccountPassword)}" ${syncAccountBusy ? "disabled" : ""} />
+              </div>
+            </div>
+            <div class="field-row">
+              <button class="btn" id="btn-sync-register" ${syncAccountBusy || syncLoggedIn ? "disabled" : ""}>${bi("Daftar", "Register")}</button>
+              <button class="btn primary" id="btn-sync-login" ${syncAccountBusy || syncLoggedIn ? "disabled" : ""}>${bi("Masuk", "Sign In")}</button>
+              <button class="btn primary" id="btn-sync-now" ${syncAccountBusy || !syncLoggedIn ? "disabled" : ""}>${ICO.sync} ${syncAccountBusy ? bi("Menyinkronkan…", "Syncing…") : bi("Sinkron Sekarang", "Sync Now")}</button>
+              <button class="btn" id="btn-sync-logout" ${syncAccountBusy || !syncLoggedIn ? "disabled" : ""}>${bi("Keluar", "Sign Out")}</button>
+              <button class="btn" id="btn-sync-delete" ${syncAccountBusy || !syncLoggedIn ? "disabled" : ""}>${bi("Hapus akun sinkron dari server", "Delete sync account from server")}</button>
+            </div>
+            <div class="hint-text">${esc(syncStatusText)}${syncLastAt ? ` · ${bi("Sinkron terakhir", "Last sync")}: ${esc(syncLastAt)}` : ""}${syncAcc?.lastVersion ? ` · ${bi("Versi server", "Server version")} ${syncAcc.lastVersion}` : ""}</div>
+            ${syncAcc?.lastSyncMessage ? `<div class="notice-bar" style="margin:0">${esc(syncAcc.lastSyncMessage)}</div>` : ""}
+          </div>`
+              : ""
+          }
 
           <div class="panel-card">
             <div class="panel-card-title">${ICO.sync} Sinkron cloud WebDAV terenkripsi end-to-end</div>
@@ -4492,6 +4553,105 @@ function bindEvents(): void {
       importHpSummary = `Impor dari HP selesai: ${s.added} masuk, ${s.overwritten} ditimpa, ${s.skipped} dilewati, ${s.failed} gagal.${kosong}`;
       showToast(importHpSummary, s.failed > 0);
       render();
+    });
+  });
+  const syncServerInp = document.getElementById(
+    "sync-account-server"
+  ) as HTMLInputElement | null;
+  if (syncServerInp) {
+    syncServerInp.addEventListener("input", () => {
+      syncServerDraft = syncServerInp.value;
+    });
+  }
+  const syncUsernameInp = document.getElementById(
+    "sync-account-username"
+  ) as HTMLInputElement | null;
+  if (syncUsernameInp) {
+    syncUsernameInp.addEventListener("input", () => {
+      syncUsernameDraft = syncUsernameInp.value;
+    });
+  }
+  const syncPasswordInp = document.getElementById(
+    "sync-account-password"
+  ) as HTMLInputElement | null;
+  if (syncPasswordInp) {
+    syncPasswordInp.addEventListener("input", () => {
+      syncAccountPassword = syncPasswordInp.value;
+    });
+  }
+  const readSyncAccountForm = () => ({
+    serverUrl:
+      (document.getElementById("sync-account-server") as HTMLInputElement)?.value.trim() ||
+      "https://sync.bloosomnet.my.id",
+    username:
+      (document.getElementById("sync-account-username") as HTMLInputElement)?.value.trim() ||
+      "",
+    password: syncAccountPassword,
+  });
+  const runSyncAccountAction = (fn: () => Promise<unknown>) => {
+    if (syncAccountBusy) return;
+    syncAccountBusy = true;
+    render();
+    void runAction(async () => {
+      try {
+        await fn();
+      } finally {
+        syncAccountBusy = false;
+        // Kata sandi tidak disimpan di UI sesudah dipakai.
+        syncAccountPassword = "";
+        render();
+      }
+    });
+  };
+  document.getElementById("btn-sync-register")?.addEventListener("click", () => {
+    const form = readSyncAccountForm();
+    if (!form.username) {
+      showToast(bi("Isi nama pengguna sinkron dulu.", "Enter a sync username first."), true);
+      return;
+    }
+    if (form.password.length < 8) {
+      showToast(
+        bi(
+          "Kata sandi sinkron minimal 8 karakter. Kata sandi ini kunci enkripsi data sinkron, buat yang panjang dan jangan dibagikan.",
+          "Sync password must be at least 8 characters. It is the encryption key for your synced data; make it long and never share it."
+        ),
+        true
+      );
+      return;
+    }
+    runSyncAccountAction(() => api.syncRegister(form));
+  });
+  document.getElementById("btn-sync-login")?.addEventListener("click", () => {
+    const form = readSyncAccountForm();
+    if (!form.username || !form.password) {
+      showToast(
+        bi("Isi nama pengguna dan kata sandi sinkron dulu.", "Enter your sync username and password first."),
+        true
+      );
+      return;
+    }
+    runSyncAccountAction(() => api.syncLogin(form));
+  });
+  document.getElementById("btn-sync-now")?.addEventListener("click", () => {
+    runSyncAccountAction(() => api.syncNow());
+  });
+  document.getElementById("btn-sync-logout")?.addEventListener("click", () => {
+    runSyncAccountAction(() => api.syncLogout());
+  });
+  document.getElementById("btn-sync-delete")?.addEventListener("click", () => {
+    if (
+      !confirm(
+        bi(
+          "Hapus akun sinkron dan data terenkripsinya dari server? Akun lokal di komputer ini tetap ada, tapi HP tidak bisa sinkron lagi dengan akun ini.",
+          "Delete the sync account and its encrypted data from the server? Local accounts on this computer stay, but your phone can no longer sync with this account."
+        )
+      )
+    ) {
+      return;
+    }
+    runSyncAccountAction(async () => {
+      await api.syncDeleteAccount();
+      syncUsernameDraft = "";
     });
   });
   document.getElementById("btn-wd-test")?.addEventListener("click", () => {

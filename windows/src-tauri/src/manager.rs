@@ -21,8 +21,13 @@ use crate::models::{
   AccountPageError, BackupPayload, CookieSpec, DownloadItemRecord, ExternalAgentRecord,
   GroupChatMessage, GroupChatRecord, GroupMemberRole, GroupSharedSkill, ManagerSnapshot, MemberKey,
   MuseAccountRecord, MuseStoreFile, PluginSlashCommand, QuickPromptRecord, QuotaDetail, RelayState,
-  SiteAdapterConfig, SiteAdaptersSnapshot, SkillRecord, SyncImportSummary, UpdateState,
+  SiteAdapterConfig, SiteAdaptersSnapshot, SkillRecord, SyncImportSummary, SyncMeta, UpdateState,
   WebDavConfig,
+};
+use crate::sync_account::{
+  auth_request, delete_account as sync_delete_account_request, envelope_to_bytes, get_blob,
+  merge_sync_accounts, normalize_server_url, put_blob, tombstone_account, touch_account,
+  SyncHttpError,
 };
 use crate::muse_scripts;
 use crate::vpn;
@@ -90,6 +95,11 @@ struct InnerState {
 
 pub struct AppManager {
   inner: Mutex<InnerState>,
+  /// Serialisasi sinkron HP/PC supaya sinkron latar dan tombol manual
+  /// tidak jalan bersamaan.
+  sync_lock: Mutex<()>,
+  /// Penanda debounce sinkron sesudah mutasi akun.
+  sync_generation: std::sync::atomic::AtomicU64,
 }
 
 impl AppManager {
@@ -109,6 +119,8 @@ impl AppManager {
     let active_group_id = store.group_chats.first().map(|g| g.id.clone());
 
     Self {
+      sync_lock: Mutex::new(()),
+      sync_generation: std::sync::atomic::AtomicU64::new(0),
       inner: Mutex::new(InnerState {
         user_data_dir: base,
         store_path,
@@ -200,7 +212,17 @@ impl AppManager {
         has_overrides: !st.store.site_adapter_overrides.is_empty(),
         override_json: ov_json,
       },
-      settings: st.store.settings.clone(),
+      settings: {
+        // Token dan kata sandi sinkron hanya di store lokal; renderer
+        // cukup tahu status masuk (loggedIn), server, dan status
+        // terakhir. Peta updatedAt/tombstone juga tidak perlu keluar.
+        let mut settings = st.store.settings.clone();
+        settings.sync_account.token.clear();
+        settings.sync_account.password.clear();
+        settings.sync_account.account_updated_at.clear();
+        settings.sync_account.tombstones.clear();
+        settings
+      },
       global_shortcut_active: false,
       global_shortcut_error: None,
       notice: st.notice.clone(),
@@ -942,7 +964,7 @@ impl AppManager {
     }
   }
 
-  pub async fn probe_account_view(&self, app: &AppHandle, account_id: &str) {
+  pub async fn probe_account_view(self: &Arc<Self>, app: &AppHandle, account_id: &str) {
     let label = {
       let st = self.inner.lock().await;
       match st.warm_pool.get(account_id) {
@@ -958,6 +980,10 @@ impl AppManager {
     };
 
     let mut changed = false;
+    // Login baru / email terdeteksi: sesi cookie akun berubah, jadi
+    // updatedAt sinkron dinaikkan dan sinkron latar dijadwalkan.
+    // Perubahan kuota/avatar saja tidak, supaya tidak churn.
+    let mut identity_changed = false;
     {
       let mut st = self.inner.lock().await;
       let Some(idx) = st.store.accounts.iter().position(|a| a.id == account_id) else {
@@ -993,6 +1019,7 @@ impl AppManager {
         if st.store.accounts[idx].auth_state != "authenticated" {
           st.store.accounts[idx].auth_state = "authenticated".into();
           changed = true;
+          identity_changed = true;
         }
       }
 
@@ -1024,6 +1051,7 @@ impl AppManager {
             st.store.accounts[idx].auto_alias = true;
           }
           changed = true;
+          identity_changed = true;
         }
       }
 
@@ -1056,8 +1084,15 @@ impl AppManager {
         }
       }
     }
+    if identity_changed {
+      let mut st = self.inner.lock().await;
+      touch_account(&mut st.store.settings.sync_account, account_id, now_ms());
+    }
     if changed {
       self.persist_and_emit(app).await;
+    }
+    if identity_changed {
+      self.schedule_sync_debounced(app, 5);
     }
   }
 
@@ -1101,6 +1136,10 @@ impl AppManager {
     if relay_cfg.enabled {
       crate::relay::apply_relay_config(Arc::clone(self), app.clone(), relay_cfg);
     }
+    // Sinkron HP/PC saat aplikasi dibuka bila sudah login. Kegagalan
+    // (mis. server belum deploy) hanya jadi status di UI, tidak
+    // mengganggu aplikasi.
+    self.schedule_sync_debounced(app, 3);
 
     // 5s live probe loop (foreground + lightweight background needs_auth check)
     let mgr_probe = Arc::clone(self);
@@ -1424,6 +1463,7 @@ impl AppManager {
             tags,
             email_locked: false,
           });
+          touch_account(&mut st.store.settings.sync_account, &id, now_ms());
           st.active_account_id = Some(id.clone());
           st.store.last_active_account_id = Some(id.clone());
           st.active_section = "accounts".into();
@@ -1434,7 +1474,9 @@ impl AppManager {
         if !cookies.is_empty() {
           self.inject_cookies_via_js(app, &new_id, &cookies).await;
         }
-        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+        let snap = self.persist_and_emit(app).await;
+        self.schedule_sync_debounced(app, 3);
+        Ok(serde_json::to_value(snap).unwrap())
       }
 
       "selectAccount" => {
@@ -1530,6 +1572,7 @@ impl AppManager {
               }
             }
           }
+          touch_account(&mut st.store.settings.sync_account, &id, now_ms());
           st.notice = Some("Konfigurasi akun tersimpan".into());
         }
         if needs_recreate || !imported_cookies.is_empty() {
@@ -1539,18 +1582,23 @@ impl AppManager {
             self.inject_cookies_via_js(app, &id, &imported_cookies).await;
           }
         }
-        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+        let snap = self.persist_and_emit(app).await;
+        self.schedule_sync_debounced(app, 3);
+        Ok(serde_json::to_value(snap).unwrap())
       }
 
       "togglePinAccount" => {
-        let id = arg0.as_str().ok_or("ID akun hilang")?;
+        let id = arg0.as_str().ok_or("ID akun hilang")?.to_string();
         {
           let mut st = self.inner.lock().await;
           if let Some(a) = st.store.accounts.iter_mut().find(|a| a.id == id) {
             a.pinned = !a.pinned;
+            touch_account(&mut st.store.settings.sync_account, &id, now_ms());
           }
         }
-        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+        let snap = self.persist_and_emit(app).await;
+        self.schedule_sync_debounced(app, 3);
+        Ok(serde_json::to_value(snap).unwrap())
       }
 
       "deleteAccount" => {
@@ -1582,6 +1630,7 @@ impl AppManager {
           }
           st.account_errors.remove(&id);
           st.account_bot_states.remove(&id);
+          tombstone_account(&mut st.store.settings.sync_account, &id, now_ms());
           st.notice = Some("Akun dan direktori data terisolasinya telah dihapus".into());
           st.user_data_dir.join("profiles").join(&id)
         };
@@ -1590,7 +1639,9 @@ impl AppManager {
           let mut st = self.inner.lock().await;
           Self::apply_layout_locked(app, &mut st);
         }
-        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+        let snap = self.persist_and_emit(app).await;
+        self.schedule_sync_debounced(app, 3);
+        Ok(serde_json::to_value(snap).unwrap())
       }
 
       "reorderAccounts" => {
@@ -1635,13 +1686,16 @@ impl AppManager {
             a.cookie_expires_at_ms = None;
             a.cookie_session_only = false;
           }
+          touch_account(&mut st.store.settings.sync_account, &id, now_ms());
           st.notice = Some("Sesi akun ini telah dibersihkan, silakan login lagi".into());
           st.user_data_dir.join("profiles").join(&id)
         };
         let _ = fs::remove_dir_all(&prof_dir);
         let is_fg = self.inner.lock().await.active_account_id.as_deref() == Some(id.as_str());
         let _ = self.ensure_account_view(app, &id, is_fg).await;
-        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+        let snap = self.persist_and_emit(app).await;
+        self.schedule_sync_debounced(app, 3);
+        Ok(serde_json::to_value(snap).unwrap())
       }
 
       "refreshAccountQuota" => {
@@ -1779,6 +1833,7 @@ impl AppManager {
               vpn_config::parse_config(link)?;
               st.store.accounts[idx].vpn_config_link = Some(link.clone());
             }
+            touch_account(&mut st.store.settings.sync_account, &id, now_ms());
           }
           let link = st.store.accounts[idx].vpn_config_link.clone().unwrap_or_default();
           if st.store.accounts[idx].vpn_config_port.is_none() {
@@ -1805,14 +1860,22 @@ impl AppManager {
           st.notice = Some("Config VPN akun ini dihapus dan VPN-nya dimatikan.".into());
           drop(st);
           let _ = state;
-          return Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap());
+          let snap = self.persist_and_emit(app).await;
+          if link_in.is_some() {
+            self.schedule_sync_debounced(app, 3);
+          }
+          return Ok(serde_json::to_value(snap).unwrap());
         }
         let state = vpn_config::start_for(&data_dir, &id, &link, port).await;
         {
           let mut st = self.inner.lock().await;
           st.notice = Some(state.message.clone());
         }
-        Ok(serde_json::to_value(self.persist_and_emit(app).await).unwrap())
+        let snap = self.persist_and_emit(app).await;
+        if link_in.is_some() {
+          self.schedule_sync_debounced(app, 3);
+        }
+        Ok(serde_json::to_value(snap).unwrap())
       }
 
       "stopAccountVpnConfig" => {
@@ -3024,6 +3087,7 @@ impl AppManager {
           skills: Vec::new(),
           plugins: Vec::new(),
           site_adapter_overrides: Vec::new(),
+          sync_meta: None,
         };
         let env = encrypt_backup_payload(&payload, &pass)?;
         let account_count = env.summary.account_count;
@@ -3115,6 +3179,17 @@ impl AppManager {
             mode,
             || uuid::Uuid::new_v4().to_string(),
           );
+          for item in &applied {
+            if item.action != ImportAction::Skipped {
+              if let Some(target_id) = &item.target_id {
+                touch_account(
+                  &mut st.store.settings.sync_account,
+                  target_id,
+                  now_ms(),
+                );
+              }
+            }
+          }
           if st.active_account_id.is_none() {
             st.active_account_id = st.store.accounts.first().map(|a| a.id.clone());
           }
@@ -3221,6 +3296,7 @@ impl AppManager {
           ));
         }
         let snap = self.persist_and_emit(app).await;
+        self.schedule_sync_debounced(app, 3);
         Ok(json!({ "snapshot": snap, "summary": summary, "cancelled": false }))
       }
 
@@ -3310,6 +3386,35 @@ impl AppManager {
         let summary = self.merge_backup_payload(app, payload).await;
         let snap = self.persist_and_emit(app).await;
         Ok(json!({ "snapshot": snap, "summary": summary }))
+      }
+
+      // ---- Login sinkron HP dan PC ----
+      // Argumen register/login: { serverUrl, username, password }.
+      // Kata sandi hanya dipakai lokal (authKey + kunci enkripsi),
+      // tidak pernah dikirim polos dan tidak kembali ke renderer.
+      "syncRegister" => {
+        let snap = self.sync_auth_internal(app, true, &arg0).await?;
+        Ok(serde_json::to_value(snap).unwrap())
+      }
+
+      "syncLogin" => {
+        let snap = self.sync_auth_internal(app, false, &arg0).await?;
+        Ok(serde_json::to_value(snap).unwrap())
+      }
+
+      "syncLogout" => {
+        let snap = self.sync_logout_internal(app).await?;
+        Ok(serde_json::to_value(snap).unwrap())
+      }
+
+      "syncNow" => {
+        let snap = self.sync_now_internal(app, true).await?;
+        Ok(serde_json::to_value(snap).unwrap())
+      }
+
+      "syncDeleteAccount" => {
+        let snap = self.sync_delete_internal(app).await?;
+        Ok(serde_json::to_value(snap).unwrap())
       }
 
       _ => Err(format!("Metode tidak dikenal: {method}")),
@@ -3547,6 +3652,7 @@ impl AppManager {
       skills: st.store.skills.clone(),
       plugins: st.store.plugins.clone(),
       site_adapter_overrides: st.store.site_adapter_overrides.clone(),
+      sync_meta: None,
     }
   }
 
@@ -3606,6 +3712,528 @@ impl AppManager {
     }
     self.sync_plugins_to_all(app).await;
     s
+  }
+
+  // ---- Login sinkron HP dan PC ----
+
+  /// Jadwalkan sinkron latar dengan debounce: panggilan beruntun
+  /// (mis. beberapa mutasi akun) hanya menjalankan yang terakhir.
+  /// Tidak melakukan apa-apa bila belum login.
+  fn schedule_sync_debounced(self: &Arc<Self>, app: &AppHandle, delay_secs: u64) {
+    use std::sync::atomic::Ordering;
+    let generation = self.sync_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let mgr = Arc::clone(self);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+      tokio::time::sleep(Duration::from_secs(delay_secs)).await;
+      if mgr.sync_generation.load(Ordering::SeqCst) != generation {
+        return;
+      }
+      let logged_in = {
+        let st = mgr.inner.lock().await;
+        st.store.settings.sync_account.logged_in
+          && !st.store.settings.sync_account.token.is_empty()
+      };
+      if !logged_in {
+        return;
+      }
+      // Kegagalan hanya tercatat sebagai status di UI.
+      let _ = mgr.sync_now_internal(&app, false).await;
+    });
+  }
+
+  async fn sync_set_status(&self, app: &AppHandle, message: String) -> ManagerSnapshot {
+    {
+      let mut st = self.inner.lock().await;
+      st.store.settings.sync_account.last_sync_message = message;
+    }
+    self.persist_and_emit(app).await
+  }
+
+  /// (serverUrl, username, password, token) bila sudah login.
+  async fn sync_credentials(&self) -> Option<(String, String, String, String)> {
+    let st = self.inner.lock().await;
+    let sync = &st.store.settings.sync_account;
+    if !sync.logged_in || sync.token.is_empty() || sync.password.is_empty() {
+      return None;
+    }
+    Some((
+      sync.server_url.clone(),
+      sync.username.clone(),
+      sync.password.clone(),
+      sync.token.clone(),
+    ))
+  }
+
+  /// Token kedaluwarsa: masuk lagi sekali dengan kata sandi tersimpan
+  /// lokal (yang dikirim hanya authKey hasil PBKDF2).
+  async fn sync_relogin(&self) -> Result<(), SyncHttpError> {
+    let (server, username, password, _) = self.sync_credentials().await.ok_or(SyncHttpError {
+      status: 401,
+      message: "Belum masuk sinkron HP dan PC".into(),
+    })?;
+    let res = auth_request(&server, false, &username, &password).await?;
+    let mut st = self.inner.lock().await;
+    st.store.settings.sync_account.token = res.token;
+    st.store.settings.sync_account.logged_in = true;
+    save_store_atomic(&st.store, &st.store_path);
+    Ok(())
+  }
+
+  async fn sync_now_internal(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    announce: bool,
+  ) -> Result<ManagerSnapshot, String> {
+    let _guard = self.sync_lock.lock().await;
+    if self.sync_credentials().await.is_none() {
+      let message =
+        "Belum masuk sinkron HP dan PC. Daftar atau masuk dulu di kartu Login Sinkron."
+          .to_string();
+      self.sync_set_status(app, message.clone()).await;
+      return Err(message);
+    }
+    let mut retried_conflict = false;
+    let mut relogged_in = false;
+    loop {
+      match self.sync_once(app, announce).await {
+        Ok(snap) => return Ok(snap),
+        Err(e) if e.status == 409 && !retried_conflict => {
+          // Perangkat lain baru saja mengunggah: ambil ulang, gabung
+          // ulang, unggah sekali lagi.
+          retried_conflict = true;
+          continue;
+        }
+        Err(e) if e.status == 401 && !relogged_in => {
+          relogged_in = true;
+          match self.sync_relogin().await {
+            Ok(()) => continue,
+            Err(relogin_err) => {
+              let message = format!("Sinkron gagal: {}", relogin_err.message);
+              self.sync_set_status(app, message).await;
+              return Err(relogin_err.message);
+            }
+          }
+        }
+        Err(e) => {
+          let message = format!("Sinkron gagal: {}", e.message);
+          self.sync_set_status(app, message).await;
+          return Err(e.message);
+        }
+      }
+    }
+  }
+
+  async fn sync_once(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    announce: bool,
+  ) -> Result<ManagerSnapshot, SyncHttpError> {
+    let (server, _username, password, token) =
+      self.sync_credentials().await.ok_or(SyncHttpError {
+        status: 401,
+        message: "Belum masuk sinkron HP dan PC".into(),
+      })?;
+
+    let blob = get_blob(&server, &token).await?;
+    let remote_payload: BackupPayload = match blob.envelope.as_ref().filter(|v| !v.is_null()) {
+      Some(envelope) => decrypt_backup_envelope(&envelope_to_bytes(envelope), &password)
+        .map_err(|_| SyncHttpError {
+          status: 0,
+          message:
+            "Data sinkron di server tidak bisa dibuka dengan kata sandi ini. Kata sandi adalah kunci enkripsinya; kalau lupa, data itu tidak bisa dibuka."
+              .into(),
+        })?,
+      None => BackupPayload {
+        version: 1,
+        exported_at_ms: now_ms(),
+        accounts: Vec::new(),
+        account_cookies: HashMap::new(),
+        group_chats: Vec::new(),
+        external_agents: Vec::new(),
+        skills: Vec::new(),
+        plugins: Vec::new(),
+        site_adapter_overrides: Vec::new(),
+        sync_meta: Some(SyncMeta::default()),
+      },
+    };
+    let remote_cookies = remote_payload.account_cookies.clone();
+
+    // Gabung per akun berdasarkan updatedAt, terapkan ke store.
+    let (outcome, removed_profile_dirs, vpn_starts, data_dir) = {
+      let mut st = self.inner.lock().await;
+      let before: HashMap<String, (Option<String>, Option<String>, Option<u16>)> = st
+        .store
+        .accounts
+        .iter()
+        .map(|a| {
+          (
+            a.id.clone(),
+            (
+              a.proxy_url.clone(),
+              a.timezone.clone(),
+              a.vpn_config_port,
+            ),
+          )
+        })
+        .collect();
+      let outcome = merge_sync_accounts(
+        &st.store.accounts,
+        &st.store.settings.sync_account.account_updated_at,
+        &st.store.settings.sync_account.tombstones,
+        &remote_payload,
+      );
+      st.store.accounts = outcome.accounts.clone();
+      st.store.settings.sync_account.account_updated_at =
+        outcome.account_updated_at.clone();
+      st.store.settings.sync_account.tombstones = outcome.tombstones.clone();
+
+      // Akun masuk/berubah yang membawa config VPN: alokasikan port
+      // lokal dan arahkan proxy ke pintu VPN akun itu, lalu nyalakan.
+      let mut vpn_starts: Vec<(String, String, u16)> = Vec::new();
+      let touched: Vec<String> = outcome
+        .added_ids
+        .iter()
+        .chain(outcome.updated_ids.iter())
+        .cloned()
+        .collect();
+      for id in &touched {
+        let Some(idx) = st.store.accounts.iter().position(|a| &a.id == id) else {
+          continue;
+        };
+        let link = st.store.accounts[idx]
+          .vpn_config_link
+          .clone()
+          .unwrap_or_default();
+        if !link.trim().is_empty() {
+          if st.store.accounts[idx].vpn_config_port.is_none() {
+            let port = Self::next_account_vpn_port(&st, id);
+            st.store.accounts[idx].vpn_config_port = Some(port);
+          }
+          let port = st.store.accounts[idx].vpn_config_port.unwrap();
+          st.store.accounts[idx].proxy_url = Some(format!("socks5://127.0.0.1:{port}"));
+          vpn_starts.push((id.clone(), link, port));
+        } else if let Some(port) = st.store.accounts[idx].vpn_config_port {
+          // Config VPN dihapus di perangkat lain: lepas proxy pintu
+          // VPN lokal bila masih menunjuk ke sana.
+          let own = format!("socks5://127.0.0.1:{port}");
+          if st.store.accounts[idx].proxy_url.as_deref() == Some(own.as_str()) {
+            st.store.accounts[idx].proxy_url = None;
+          }
+          vpn_config::stop_for(id, port);
+        }
+      }
+
+      // Proxy/timezone berubah: tutup tampilan lama supaya dibuat ulang
+      // dengan pengaturan baru saat cookie dipasang / akun dibuka.
+      for id in &outcome.updated_ids {
+        let Some((old_proxy, old_tz, _)) = before.get(id) else {
+          continue;
+        };
+        let changed = st
+          .store
+          .accounts
+          .iter()
+          .find(|a| &a.id == id)
+          .map(|a| &a.proxy_url != old_proxy || &a.timezone != old_tz)
+          .unwrap_or(false);
+        if changed {
+          if let Some(rem) = st.warm_pool.remove(id) {
+            if let Some(wv) = app.get_webview(&rem.webview_label) {
+              let _ = wv.close();
+            }
+          }
+        }
+      }
+
+      // Akun terhapus tombstone: tutup tampilan, matikan VPN, hapus
+      // profilnya seperti deleteAccount biasa.
+      let mut removed_profile_dirs: Vec<PathBuf> = Vec::new();
+      for id in &outcome.removed_ids {
+        if let Some((_, _, port)) = before.get(id) {
+          vpn_config::stop_for(id, port.unwrap_or(vpn_config::ACCOUNT_PORT_START));
+        }
+        if let Some(rem) = st.warm_pool.remove(id) {
+          if let Some(wv) = app.get_webview(&rem.webview_label) {
+            let _ = wv.close();
+          }
+        }
+        for g in &mut st.store.group_chats {
+          g.members.retain(|m| !(m.kind == "muse" && &m.id == id));
+        }
+        if st.split_secondary_account_id.as_deref() == Some(id.as_str()) {
+          st.split_secondary_account_id = None;
+        }
+        st.account_errors.remove(id);
+        st.account_bot_states.remove(id);
+        removed_profile_dirs.push(st.user_data_dir.join("profiles").join(id));
+      }
+      if st
+        .active_account_id
+        .as_deref()
+        .map(|id| !st.store.accounts.iter().any(|a| a.id == id))
+        .unwrap_or(true)
+      {
+        st.active_account_id = st.store.accounts.first().map(|a| a.id.clone());
+        st.store.last_active_account_id = st.active_account_id.clone();
+      }
+      save_store_atomic(&st.store, &st.store_path);
+      let data_dir = st.user_data_dir.clone();
+      (outcome, removed_profile_dirs, vpn_starts, data_dir)
+    };
+    for dir in removed_profile_dirs {
+      let _ = fs::remove_dir_all(dir);
+    }
+    for (id, link, port) in vpn_starts {
+      let dir = data_dir.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = vpn_config::start_for(&dir, &id, &link, port).await;
+      });
+    }
+
+    // Pasang cookie dari sisi yang lebih baru. Bila pemasangan gagal,
+    // cookie server dipertahankan di payload unggahan supaya sesi
+    // tidak hilang dari server.
+    let mut fallback_cookies: HashMap<String, Vec<CookieSpec>> = HashMap::new();
+    for (id, specs) in &outcome.cookies_to_install {
+      let installed_ok = match self.install_imported_cookies(app, id, specs, true).await {
+        Ok((installed, attempted)) => attempted == 0 || installed > 0,
+        Err(_) => false,
+      };
+      if !installed_ok {
+        fallback_cookies.insert(id.clone(), specs.clone());
+      }
+    }
+
+    // Bangun payload semua akun lokal + cookie tiap akun + syncMeta,
+    // enkripsi dengan kata sandi yang sama, lalu unggah.
+    let account_ids: Vec<String> = {
+      let st = self.inner.lock().await;
+      st.store.accounts.iter().map(|a| a.id.clone()).collect()
+    };
+    let mut account_cookies: HashMap<String, Vec<CookieSpec>> = HashMap::new();
+    for id in &account_ids {
+      if let Some(list) = fallback_cookies.get(id) {
+        account_cookies.insert(id.clone(), list.clone());
+        continue;
+      }
+      match self.collect_account_cookies(app, id).await {
+        Ok(list) => {
+          account_cookies.insert(id.clone(), list);
+        }
+        Err(_) => {
+          // Profil gagal dibaca: pertahankan cookie server bila ada
+          // daripada mengosongkan sesi akun ini di server.
+          let kept = remote_cookies.get(id).cloned().unwrap_or_default();
+          account_cookies.insert(id.clone(), kept);
+        }
+      }
+    }
+    {
+      let mut st = self.inner.lock().await;
+      Self::apply_layout_locked(app, &mut st);
+    }
+
+    let mut payload = self.build_backup_payload().await;
+    payload.exported_at_ms = now_ms();
+    payload.account_cookies = account_cookies;
+    {
+      let st = self.inner.lock().await;
+      payload.sync_meta = Some(SyncMeta {
+        account_updated_at: st
+          .store
+          .settings
+          .sync_account
+          .account_updated_at
+          .clone(),
+        tombstones: st.store.settings.sync_account.tombstones.clone(),
+      });
+    }
+    let envelope = encrypt_backup_payload(&payload, &password).map_err(|message| {
+      SyncHttpError {
+        status: 0,
+        message,
+      }
+    })?;
+    let envelope_value = serde_json::to_value(&envelope).map_err(|e| SyncHttpError {
+      status: 0,
+      message: format!("Serialisasi envelope sinkron gagal: {e}"),
+    })?;
+    let put = put_blob(&server, &token, blob.version, envelope_value).await?;
+
+    let new_version = put.version.unwrap_or(blob.version + 1);
+    let message = format!(
+      "Sinkron berhasil: {} akun ({} baru, {} diperbarui, {} dihapus) · versi {}",
+      payload.accounts.len(),
+      outcome.added_ids.len(),
+      outcome.updated_ids.len(),
+      outcome.removed_ids.len(),
+      new_version
+    );
+    {
+      let mut st = self.inner.lock().await;
+      let sync = &mut st.store.settings.sync_account;
+      sync.last_version = new_version;
+      sync.last_sync_at_ms = Some(now_ms());
+      sync.last_sync_message = message.clone();
+      if announce {
+        st.notice = Some(message);
+      }
+    }
+    Ok(self.persist_and_emit(app).await)
+  }
+
+  async fn sync_auth_internal(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    register: bool,
+    arg: &Value,
+  ) -> Result<ManagerSnapshot, String> {
+    let server_raw = arg.get("serverUrl").and_then(|v| v.as_str()).unwrap_or("");
+    let username = arg
+      .get("username")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_lowercase();
+    // Kata sandi di-trim sekali di sini supaya authKey dan kunci
+    // enkripsi envelope selalu memakai kata sandi yang sama persis
+    // (encrypt_backup_payload juga meng-trim).
+    let password = arg
+      .get("password")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    if username.is_empty() {
+      return Err("Isi nama pengguna sinkron dulu".into());
+    }
+    let min_len = if register { 8 } else { 4 };
+    if password.chars().count() < min_len {
+      return Err(format!(
+        "Kata sandi sinkron minimal {min_len} karakter. Kata sandi ini kunci enkripsi data sinkron, buat yang panjang dan jangan dibagikan."
+      ));
+    }
+    let server = normalize_server_url(server_raw)?;
+
+    let auth = {
+      let _guard = self.sync_lock.lock().await;
+      match auth_request(&server, register, &username, &password).await {
+        Ok(res) => {
+          let mut st = self.inner.lock().await;
+          let sync = &mut st.store.settings.sync_account;
+          sync.server_url = server.clone();
+          sync.username = res
+            .username
+            .clone()
+            .unwrap_or_else(|| username.clone())
+            .trim()
+            .to_lowercase();
+          sync.token = res.token.clone();
+          sync.password = password.clone();
+          sync.logged_in = true;
+          sync.last_version = res.version.unwrap_or(0);
+          sync.last_sync_message = format!(
+            "{} sebagai {}, menyinkronkan…",
+            if register { "Terdaftar" } else { "Masuk" },
+            sync.username
+          );
+          save_store_atomic(&st.store, &st.store_path);
+          res
+        }
+        Err(e) => {
+          // Simpan server/username isian supaya tidak perlu ketik ulang,
+          // dan tampilkan kegagalan sebagai status di kartu UI.
+          let mut st = self.inner.lock().await;
+          let sync = &mut st.store.settings.sync_account;
+          if !sync.logged_in {
+            sync.server_url = server.clone();
+            sync.username = username.clone();
+          }
+          sync.last_sync_message = format!(
+            "{} gagal: {}",
+            if register { "Daftar" } else { "Masuk" },
+            e.message
+          );
+          save_store_atomic(&st.store, &st.store_path);
+          drop(st);
+          self.emit_snapshot(app).await;
+          return Err(e.message);
+        }
+      }
+    };
+    let _ = auth;
+    self.emit_snapshot(app).await;
+    // Login berhasil tapi sinkron pertama gagal (mis. server blob
+    // belum siap) tidak membatalkan login; statusnya tampil di UI.
+    match self.sync_now_internal(app, true).await {
+      Ok(snap) => Ok(snap),
+      Err(_) => Ok(self.emit_snapshot(app).await),
+    }
+  }
+
+  async fn sync_logout_internal(
+    self: &Arc<Self>,
+    app: &AppHandle,
+  ) -> Result<ManagerSnapshot, String> {
+    let _guard = self.sync_lock.lock().await;
+    {
+      let mut st = self.inner.lock().await;
+      let sync = &mut st.store.settings.sync_account;
+      sync.token.clear();
+      sync.password.clear();
+      sync.logged_in = false;
+      sync.last_version = 0;
+      sync.last_sync_message =
+        "Sudah keluar dari sinkron HP dan PC. Akun lokal tetap ada di komputer ini.".into();
+      st.notice = Some("Keluar dari sinkron HP dan PC".into());
+    }
+    Ok(self.persist_and_emit(app).await)
+  }
+
+  async fn sync_delete_internal(
+    self: &Arc<Self>,
+    app: &AppHandle,
+  ) -> Result<ManagerSnapshot, String> {
+    let _guard = self.sync_lock.lock().await;
+    let (server, _username, _password, token) = self
+      .sync_credentials()
+      .await
+      .ok_or("Belum masuk sinkron HP dan PC".to_string())?;
+    let mut result = sync_delete_account_request(&server, &token).await;
+    let needs_relogin = matches!(&result, Err(e) if e.status == 401);
+    if needs_relogin {
+      // Token kedaluwarsa: masuk lagi sekali lalu ulangi hapus.
+      // sync_relogin tidak mengambil sync_lock, jadi aman di sini.
+      if self.sync_relogin().await.is_ok() {
+        if let Some((_, _, _, fresh_token)) = self.sync_credentials().await {
+          result = sync_delete_account_request(&server, &fresh_token).await;
+        }
+      }
+    }
+    match result {
+      Ok(()) => {
+        {
+          let mut st = self.inner.lock().await;
+          let sync = &mut st.store.settings.sync_account;
+          sync.token.clear();
+          sync.password.clear();
+          sync.username.clear();
+          sync.logged_in = false;
+          sync.last_version = 0;
+          sync.last_sync_message =
+            "Akun sinkron dan data terenkripsinya dihapus dari server. Akun lokal tetap ada di komputer ini."
+              .into();
+          st.notice = Some("Akun sinkron dihapus dari server".into());
+        }
+        Ok(self.persist_and_emit(app).await)
+      }
+      Err(e) => {
+        let message = format!("Hapus akun sinkron gagal: {}", e.message);
+        self.sync_set_status(app, message).await;
+        Err(e.message)
+      }
+    }
   }
 
   // ---- Group Chat Engine ----

@@ -1,0 +1,20 @@
+# Muse Switcher Sync Worker
+# Deploy lewat dashboard Cloudflare: lihat README.md di folder ini.
+# Kalau deploy lewat Wrangler CLI, ganti id KV di bawah dengan namespace ID
+# asli dari dashboard (Workers & Pages > KV > muse-switcher-sync) dulu.
+
+name = "muse-switcher-sync"
+main = "src/worker.js"
+compatibility_date = "2025-03-01"
+workers_dev = false
+
+# Custom domain: zone bloosomnet.my.id harus ada di akun Cloudflare yang sama.
+# Wrangler membuat record DNS-nya otomatis saat deploy.
+routes = [
+  { pattern = "sync.bloosomnet.my.id", custom_domain = true }
+]
+
+[[kv_namespaces]]
+binding = "SYNC_KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+preview_id = "REPLACE_WITH_KV_NAMESPACE_ID"

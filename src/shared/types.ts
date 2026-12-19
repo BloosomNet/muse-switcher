@@ -299,6 +299,21 @@ export interface RelayState {
   error: string | null;
 }
 
+export interface SyncAccountSettings {
+  serverUrl: string;
+  username: string;
+  /** Selalu kosong di snapshot renderer; token hanya di store lokal desktop. */
+  token: string;
+  /** Selalu kosong di snapshot renderer; kata sandi hanya di store lokal desktop. */
+  password: string;
+  loggedIn: boolean;
+  lastVersion: number;
+  lastSyncAtMs: number | null;
+  lastSyncMessage: string;
+  accountUpdatedAt: Record<string, number>;
+  tombstones: Record<string, number>;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   language?: LanguageMode;
@@ -315,6 +330,7 @@ export interface AppSettings {
   autoCheckUpdates?: boolean;
   relay?: RelayConfig;
   vpnConfigLink?: string;
+  syncAccount?: SyncAccountSettings;
 }
 
 export type UpdateStatusKind =

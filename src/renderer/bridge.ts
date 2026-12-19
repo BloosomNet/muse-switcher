@@ -213,6 +213,19 @@ export interface MuseDesktopApi {
     cfg: WebDavConfig,
     passphrase: string
   ) => Promise<{ snapshot: ManagerSnapshot; summary: SyncImportSummary }>;
+  syncRegister: (payload: {
+    serverUrl: string;
+    username: string;
+    password: string;
+  }) => Promise<ManagerSnapshot>;
+  syncLogin: (payload: {
+    serverUrl: string;
+    username: string;
+    password: string;
+  }) => Promise<ManagerSnapshot>;
+  syncLogout: () => Promise<ManagerSnapshot>;
+  syncNow: () => Promise<ManagerSnapshot>;
+  syncDeleteAccount: () => Promise<ManagerSnapshot>;
 
   checkForUpdates: (silent?: boolean) => Promise<ManagerSnapshot>;
   installUpdate: () => Promise<ManagerSnapshot>;
@@ -368,6 +381,11 @@ export function createNativeMuseApi(): MuseDesktopApi {
     testWebDav: (cfg) => invoke("testWebDav", cfg),
     pushWebDav: (cfg, passphrase) => invoke("pushWebDav", cfg, passphrase),
     pullWebDav: (cfg, passphrase) => invoke("pullWebDav", cfg, passphrase),
+    syncRegister: (payload) => invoke("syncRegister", payload),
+    syncLogin: (payload) => invoke("syncLogin", payload),
+    syncLogout: () => invoke("syncLogout"),
+    syncNow: () => invoke("syncNow"),
+    syncDeleteAccount: () => invoke("syncDeleteAccount"),
 
     checkForUpdates: (silent) => invoke("checkForUpdates", Boolean(silent)),
     installUpdate: () => invoke("installUpdate"),

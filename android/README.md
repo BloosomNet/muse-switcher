@@ -73,6 +73,42 @@ auth.meta.com, facebook.com, www.facebook.com), path "/", secure true,
 atribut lain kosong. Sesi bisa saja meminta login ulang di PC bila server
 mengikat cookie ke atribut aslinya.
 
+## Login Sinkron HP ⇄ PC
+
+Di kartu **Login Sinkron (HP ⇄ PC)** di layar utama: isi server (bawaan
+`https://sync.bloosomnet.my.id`, bisa diganti), username, dan kata sandi,
+lalu **Daftar** sekali atau **Masuk** bila sudah punya akun sinkron. Masuk
+dengan username + kata sandi yang sama di Muse Switcher PC supaya akun,
+sesi login (cookie), dan VPN Config per akun sama di kedua perangkat.
+
+Cara kerjanya: kata sandi tidak pernah dikirim ke server. Yang dikirim
+authKey turunannya (PBKDF2-HMAC-SHA256, salt
+`muse-switcher-sync-auth:<username>`, 210.000 iterasi). Data akun di server
+adalah envelope terenkripsi format cadangan lama
+(`muse-switcher-backup-v1`) dengan kata sandi yang sama, jadi server tidak
+bisa membaca isinya. Gabungan per akun memakai waktu ubah terakhir
+(`syncMeta.accountUpdatedAt`); penghapusan menyebar lewat tombstone.
+Akun PC yang namanya sama persis dengan akun HP yang belum terpetakan
+dianggap akun yang sama, jadi tidak dobel saat pertama sinkron.
+
+Sinkron jalan otomatis saat aplikasi dibuka, sesudah tambah/ubah/hapus
+akun (termasuk VPN Config dan impor), dan sesudah kembali dari membuka
+akun (sesi mungkin berubah). **Sinkron Sekarang** memaksa satu putaran,
+**Keluar** membuang token + kata sandi dari HP (akun lokal tetap ada),
+**Hapus Akun Sinkron** menghapus data terenkripsi di server. Status
+terakhir tampil di kartu; server belum jalan/deploy hanya membuat status
+gagal, akun lokal tidak terganggu.
+
+**Peringatan:** kata sandi sinkron adalah kunci semua akun. Lupa kata
+sandi berarti data sinkron tidak bisa dibuka lagi (tidak ada reset).
+Jangan bagikan username + kata sandi ke siapa pun. Kata sandi tersimpan
+di penyimpanan privat aplikasi supaya sinkron otomatis jalan, jadi kunci
+layar HP juga penting.
+
+Tes logika sinkron murni (authKey, gabung, payload, envelope) ada di
+`tests/SyncLogicTest.java` dan jalan di JVM biasa tanpa Android; perintah
+persisnya ada di komentar atas file itu.
+
 ## Update otomatis (1.7.21)
 
 Saat aplikasi dibuka dan lewat tombol **Cek Update**, aplikasi memeriksa
